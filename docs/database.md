@@ -41,4 +41,10 @@ O banco relacional será PostgreSQL. Os arquivos de imagem ficarão no armazenam
 - Uma imagem pode possuir várias conversões (1:N).
 
 As operações devem verificar se a imagem pertence ao usuário autenticado. Exclusões devem tratar os registros e os arquivos associados.
-Este é um modelo conceitual inicial; tabelas e migrações ainda serão implementadas.
+## Estado da implementação
+
+- As tabelas `users`, `images` e `conversions` estão criadas pelo script `backend/sql/001_criar_tabelas.sql`; o script `002_dados_teste.sql` insere dados fictícios para testes.
+- Os modelos SQLAlchemy correspondentes estão em `backend/app/models/`.
+- Restrições aplicadas no banco: e-mail único, formatos aceitos (`jpeg`, `png`, `webp`), qualidade entre 1 e 100, dimensões e tamanhos positivos e exclusão em cascata (usuário → imagens → conversões).
+- O banco de desenvolvimento compartilhado está no Supabase (PostgreSQL gerenciado). Nele, o RLS está ativado sem políticas nas três tabelas, de modo que os dados só são acessados pela API, por conexão direta.
+- As migrações com Alembic substituirão os scripts SQL na próxima etapa.

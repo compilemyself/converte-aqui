@@ -1,5 +1,9 @@
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
+
+from app.api.v1.router import api_router
 
 app = FastAPI(
     title="ConverteAqui API",
@@ -9,6 +13,12 @@ app = FastAPI(
     ),
     version="0.1.0",
 )
+
+
+@app.exception_handler(OperationalError)
+async def database_unavailable(request: Request, exc: OperationalError) -> JSONResponse:
+    """Responde 503 quando o banco não pode ser acessado, em vez de um erro 500 genérico."""
+    return JSONResponse(status_code=503, content={"detail": "Banco de dados indisponível"})
 
 
 @app.get("/", tags=["Informações"])
@@ -21,13 +31,4 @@ async def read_root() -> dict[str, str]:
     }
 
 
-@app.get("/api/v1/health", tags=["Monitoramento"])
-async def health_check() -> dict[str, str]:
-    """Confirma que o serviço ConverteAqui está respondendo.
-
-    A conexão com o PostgreSQL ainda precisa ser feita. [WIP]
-    """
-    return {
-        "status": "ok",
-        "service": "converteaqui-api",
-    }
+app.include_router(api_router)

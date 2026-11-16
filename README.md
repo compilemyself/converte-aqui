@@ -2,7 +2,7 @@
 
 Aplicação web para conversão, compressão e redimensionamento de imagens, com contas de usuário e histórico individual. O projeto atende ao tema **Construção e Avaliação de uma Arquitetura de Sistemas Integrada via Serviços REST**.
 
-> **Estado atual:** estrutura inicial do projeto. A API FastAPI possui as rotas introdutórias `/` e `/api/v1/health`, e o cliente PHP apresenta uma página inicial. O PostgreSQL pode ser iniciado pelo Docker Compose. A integração entre API e banco, autenticação, upload persistente, processamento de imagens e histórico ainda serão implementados.
+> **Estado atual:** estrutura inicial do projeto. A API FastAPI possui as rotas introdutórias `/` e `/api/v1/health`, e o cliente PHP apresenta uma página inicial. O PostgreSQL pode ser iniciado pelo Docker Compose. A API já está integrada ao PostgreSQL, com consulta de imagens (`GET /api/v1/images`) e verificação do banco em `/api/v1/health`. Autenticação, upload persistente, processamento de imagens e histórico ainda serão implementados.
 
 ## 1. Funcionalidades previstas
 
@@ -139,6 +139,8 @@ docker compose ps
 
 A porta padrão é `5432`. Se estiver ocupada, altere `POSTGRES_PORT` no `.env` e ajuste a porta correspondente na configuração de conexão do backend.
 
+**Alternativa: banco no Supabase.** Em vez do Docker, o projeto pode usar o PostgreSQL gerenciado do Supabase. Nesse caso, não é necessário executar `docker compose`: basta preencher `DATABASE_URL` no `.env` com a URL do *Session pooler* (ver comentário no `.env.example`). As tabelas são criadas com os scripts de `backend/sql/`.
+
 O volume `postgres_data` preserva os dados do banco entre reinicializações dos containers. Evite executar `docker compose down -v`, pois a opção `-v` remove os volumes e apaga os dados locais.
 
 ### 6.4. Criar ambiente Python
@@ -170,11 +172,11 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 - `http://127.0.0.1:8000/` — informações básicas da API.
-- `http://127.0.0.1:8000/api/v1/health` — disponibilidade do processo da API.
+- `http://127.0.0.1:8000/api/v1/health` — disponibilidade da API e do banco.
 - `http://127.0.0.1:8000/docs` — documentação interativa.
 - `http://127.0.0.1:8000/redoc` — documentação ReDoc.
 
-**Nota:** atualmente, `/api/v1/health` confirma apenas que o processo da API está respondendo. A verificação da conexão com PostgreSQL será incluída quando a integração com o banco for implementada.
+**Nota:** `/api/v1/health` confirma que a API está respondendo e que o PostgreSQL está acessível. Se o banco estiver fora do ar, a rota responde 503.
 
 ### 6.6. Executar cliente PHP
 

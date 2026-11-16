@@ -7,7 +7,9 @@ Prefixo planejado: `/api/v1`. JSON será o formato principal.
 | Método | Rota | Estado |
 |---|---|---|
 | GET | `/` | Implementada: informações básicas da API |
-| GET | `/api/v1/health` | Implementada: verifica se a API responde; não verifica o banco |
+| GET | `/api/v1/health` | Implementada: verifica se a API responde e se o PostgreSQL está acessível |
+| GET | `/api/v1/images` | Implementada: lista as imagens cadastradas (ainda sem autenticação) |
+| GET | `/api/v1/images/{image_id}` | Implementada: consulta uma imagem; retorna 404 se não existir |
 
 
 ## Rotas planejadas
