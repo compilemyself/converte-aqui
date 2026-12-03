@@ -8,3 +8,7 @@ python-multipart
 Pillow
 pytest
 httpx
+httpx2
+pwdlib[argon2]
+PyJWT
+email-validator
