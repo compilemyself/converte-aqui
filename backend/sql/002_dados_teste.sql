@@ -1,8 +1,9 @@
 -- Dados fictícios para testar a integração entre API e banco.
--- O hash abaixo é apenas um texto de exemplo, não corresponde a nenhuma senha.
+-- Conta de demonstração: o hash Argon2 foi gerado pela própria API (POST /auth/register).
+-- A senha não é versionada; ela é repassada aos integrantes por canal privado.
 
 INSERT INTO users (name, email, password_hash) VALUES
-    ('Usuário Teste', 'teste@converteaqui.local', 'hash_de_exemplo');
+    ('Conta Demonstração', 'demo@converteaqui.com.br', '$argon2id$v=19$m=65536,t=3,p=4$G9TFXqq+kUWOGznxNJtDbw$jlMgnr7ZefFobcDE8dmbCsiQwgJgHyaRBW3AKgMjG6M');
 
 INSERT INTO images (user_id, original_filename, storage_path, mime_type, format, size_bytes, width, height) VALUES
     (1, 'paisagem.jpg', 'originals/1/paisagem.jpg', 'image/jpeg', 'jpeg', 2457600, 4000, 3000),
