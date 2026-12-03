@@ -116,6 +116,7 @@ def create_conversion(
         target_height=result.height,
         resize_mode=resize_mode,
         output_size_bytes=result.size_bytes,
+        params=params.model_dump(mode="json"),
     )
     try:
         db.add(conversion)
