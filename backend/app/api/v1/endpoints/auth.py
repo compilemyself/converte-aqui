@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.core.rate_limit import rate_limiter
 from app.core.security import (
     create_access_token,
     hash_password,
@@ -40,6 +41,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> TokenRe
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Autenticação não configurada no servidor.",
         ) from exc
+    rate_limiter.check("auth-register", payload.email, limit=3, window_seconds=3600)
     existing = db.scalar(select(User).where(User.email == payload.email))
     if existing is not None:
         raise HTTPException(status_code=409, detail="Este e-mail já está cadastrado.")
@@ -64,6 +66,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> TokenRe
 
 @router.post("/login", response_model=TokenResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
+    rate_limiter.check("auth-login", payload.email, limit=8, window_seconds=900)
     try:
         validate_security_configuration()
     except RuntimeError as exc:

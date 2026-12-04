@@ -214,10 +214,10 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 Na raiz do repositório, em outro terminal:
 
 ```bash
-php -S 127.0.0.1:8080 -t frontend/public
+php -d upload_max_filesize=11M -d post_max_size=12M -S 127.0.0.1:8080 -t frontend/public
 ```
 
-Acesse `http://127.0.0.1:8080/`. A página inicial apresenta o ConverteAqui e seu estado de desenvolvimento. A integração com a API será implementada nas próximas etapas.
+Acesse `http://127.0.0.1:8080/`. O cliente oferece cadastro e login, envio por botão ou arrastar e soltar, ajustes de formato, compressão e dimensões com prévia, comparação com o original, histórico e downloads. As chamadas passam por `frontend/public/api.php`, um proxy restrito às rotas da API, porque a API não habilita CORS. A API precisa estar em execução com `SECRET_KEY` configurada (mínimo de 32 caracteres). Detalhes, variáveis opcionais e roteiro de teste em `docs/frontend.md`.
 
 ## 7. Colaboração com Git
 
@@ -235,3 +235,5 @@ O desenvolvimento deve ocorrer em branches separadas, evitando alterações dire
 - `docs/database.md`: entidades, relacionamentos e estado da implementação do banco.
 - `docs/endpoints.md`: contrato, exemplos de resposta e testes da API.
 - `docs/riscos.md`: riscos identificados e medidas de tratamento.
+- `docs/frontend.md`: estrutura, execução, fluxo e testes do cliente web.
+- `docs/guia-execucao-e-testes.md`: passo a passo no Windows para executar o sistema completo e testá-lo pela interface.
