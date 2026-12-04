@@ -27,6 +27,11 @@ header(
 );
 header('Referrer-Policy: no-referrer');
 header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: DENY');
+header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
+if (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') {
+    header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
+}
 ?>
 <!DOCTYPE html>
 <html lang="pt-BR">
@@ -41,10 +46,11 @@ header('X-Content-Type-Options: nosniff');
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
     <link rel="stylesheet" href="/assets/css/style.css">
+    <link rel="stylesheet" href="/assets/css/footer.css">
     <script id="app-config" type="application/json"><?= json_encode($clientConfig, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES) ?></script>
     <script type="module" src="/assets/js/app.js"></script>
 </head>
-<body>
+<body id="top">
     <a class="skip-link" href="#main">Pular para o conteúdo</a>
 
     <!-- Ícones lineares locais (traço no estilo Lucide). -->
@@ -181,7 +187,7 @@ header('X-Content-Type-Options: nosniff');
                         <span class="dropzone-icon" aria-hidden="true"><svg class="icon icon-lg"><use href="#i-upload"/></svg></span>
                         <span class="dropzone-title">Arraste uma imagem para cá</span>
                         <span class="dropzone-sub">ou <span class="link-like">clique para escolher um arquivo</span></span>
-                        <span class="dropzone-rules" id="dropzone-rules">JPG/JPEG, PNG ou WebP · até <span data-max-upload></span> · máximo de 40 megapixels · sem animação</span>
+                        <span class="dropzone-rules" id="dropzone-rules">JPG/JPEG, PNG ou WebP · até <span data-max-upload></span> · máximo de 16 megapixels · sem animação</span>
                     </label>
                 </div>
                 <p class="field-error dropzone-error" id="dropzone-error" role="alert" hidden></p>
@@ -420,8 +426,13 @@ header('X-Content-Type-Options: nosniff');
     </main>
 
     <footer class="site-footer">
-        <div class="container">
-            <p>ConverteAqui · Projeto Integrador IV-B</p>
+        <div class="container footer-inner">
+            <a class="footer-brand" href="#top">ConverteAqui</a>
+            <nav class="footer-nav" aria-label="Links do rodapé">
+                <a href="#converter">Conversor</a>
+                <a href="#historico">Histórico</a>
+            </nav>
+            <a class="footer-top-link" href="#top">Voltar ao topo <span aria-hidden="true">↑</span></a>
         </div>
     </footer>
 

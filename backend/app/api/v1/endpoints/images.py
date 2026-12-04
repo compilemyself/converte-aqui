@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import get_current_user
 from app.core.config import settings
+from app.core.processing_limit import acquire_processing_slot
+from app.core.rate_limit import rate_limiter
 from app.db.session import get_db
 from app.models import Conversion, Image, User
 from app.schemas.conversion import ConversionRead
@@ -64,7 +66,9 @@ def upload_image(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     storage: FileStorage = Depends(get_file_storage),
+    processing_slot: None = Depends(acquire_processing_slot),
 ) -> ImageRead:
+    rate_limiter.check("image-upload", str(current_user.id), limit=10, window_seconds=600)
     max_bytes = settings.max_upload_mb * 1024 * 1024
     stored = None
     try:

@@ -7,7 +7,8 @@ from pathlib import Path
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 ACCEPTED_FORMATS = {"JPEG", "PNG", "WEBP"}
-MAX_PIXELS = 40_000_000 # ~40 megapixels
+MAX_PIXELS = 16_000_000  # ~16 megapixels
+MAX_OUTPUT_PIXELS = 16_000_000
 MAX_OUTPUT_DIMENSION = 8000
 FORMAT_EXTENSIONS = {"jpeg": "jpg", "png": "png", "webp": "webp"}
 FORMAT_MIME_TYPES = {"jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
@@ -47,13 +48,13 @@ def open_image(path: Path) -> Image.Image:
                 if image_format not in ACCEPTED_FORMATS:
                     raise UnsupportedFormatError(f"Formato não aceito: {image_format or 'desconhecido'}")
                 if width * height > MAX_PIXELS:
-                    raise ImageTooLargeError("Imagem excede o limite de 40 megapixels.")
+                    raise ImageTooLargeError(f"Imagem excede o limite de {MAX_PIXELS // 1_000_000} megapixels.")
                 if frame_count > 1:
                     raise UnsupportedFormatError("Imagens animadas não são aceitas.")
                 probe.verify()
             with Image.open(path) as source:
                 if source.width * source.height > MAX_PIXELS:
-                    raise ImageTooLargeError("Imagem excede o limite de 40 megapixels.")
+                    raise ImageTooLargeError(f"Imagem excede o limite de {MAX_PIXELS // 1_000_000} megapixels.")
                 if getattr(source, "n_frames", 1) > 1:
                     raise UnsupportedFormatError("Imagens animadas não são aceitas.")
                 source.load()
@@ -170,32 +171,41 @@ def process_image(source: Path, destination: Path, params: object) -> Processing
     if destination_path.suffix.lower().lstrip(".") not in set(FORMAT_EXTENSIONS.values()):
         raise ValueError("A extensão do destino não corresponde a um formato aceito.")
 
-    source_image = open_image(source_path)
-    oriented_image = ImageOps.exif_transpose(source_image)
-    resized_image = _resize(oriented_image, params)
-    prepared_image = _prepare_mode(resized_image, params.output_format)
-    output_width, output_height = prepared_image.size
-    if output_width > MAX_OUTPUT_DIMENSION or output_height > MAX_OUTPUT_DIMENSION:
-        raise ValueError("A saída excede o limite de 8000 pixels por lado.")
+    source_image = None
+    oriented_image = None
+    resized_image = None
+    prepared_image = None
+    temporary_path = None
 
-    destination_path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = destination_path.with_name(f".{uuid.uuid4().hex}.tmp")
     try:
+        source_image = open_image(source_path)
+        oriented_image = ImageOps.exif_transpose(source_image)
+        resized_image = _resize(oriented_image, params)
+        prepared_image = _prepare_mode(resized_image, params.output_format)
+        output_width, output_height = prepared_image.size
+        if output_width > MAX_OUTPUT_DIMENSION or output_height > MAX_OUTPUT_DIMENSION:
+            raise ValueError("A saída excede o limite de 8000 pixels por lado.")
+        if output_width * output_height > MAX_OUTPUT_PIXELS:
+            raise ValueError("A saída excede o limite de 16 megapixels.")
+
+        destination_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path = destination_path.with_name(f".{uuid.uuid4().hex}.tmp")
         effective_quality = _save(prepared_image, temporary_path, params)
         os.replace(temporary_path, destination_path)
-    finally:
-        temporary_path.unlink(missing_ok=True)
-        source_image.close()
-        if oriented_image is not source_image:
-            oriented_image.close()
-        resized_image.close()
-        prepared_image.close()
 
-    return ProcessingResult(
-        output_path=destination_path,
-        output_format=params.output_format,
-        width=output_width,
-        height=output_height,
-        size_bytes=destination_path.stat().st_size,
-        quality=effective_quality,
-    )
+        return ProcessingResult(
+            output_path=destination_path,
+            output_format=params.output_format,
+            width=output_width,
+            height=output_height,
+            size_bytes=destination_path.stat().st_size,
+            quality=effective_quality,
+        )
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+        closed = set()
+        for image in (prepared_image, resized_image, oriented_image, source_image):
+            if image is not None and id(image) not in closed:
+                image.close()
+                closed.add(id(image))

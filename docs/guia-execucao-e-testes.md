@@ -57,7 +57,7 @@ Deve aparecer `curl`. Os limites de 11M/12M permitem o upload de até 10 MB que 
 ```powershell
 git clone https://github.com/compilemyself/converte-aqui.git
 cd converte-aqui
-git switch feature/frontend   # ou a branch em que o frontend estiver
+git switch frontend
 ```
 
 ---

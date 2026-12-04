@@ -7,6 +7,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.core.processing_limit import acquire_processing_slot
+from app.core.rate_limit import rate_limiter
 from app.db.session import get_db
 from app.models import Conversion, Image, User
 from app.schemas.conversion import ConversionRead
@@ -70,7 +72,9 @@ def create_conversion(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     storage: FileStorage = Depends(get_file_storage),
+    processing_slot: None = Depends(acquire_processing_slot),
 ) -> ConversionRead:
+    rate_limiter.check("image-conversion", str(current_user.id), limit=20, window_seconds=600)
     image = db.scalar(
         select(Image).where(Image.id == image_id, Image.user_id == current_user.id)
     )
