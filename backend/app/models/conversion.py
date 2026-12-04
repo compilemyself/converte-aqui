@@ -1,6 +1,8 @@
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Integer, SmallInteger, String, func
+from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, Integer, SmallInteger, String, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
@@ -18,6 +20,7 @@ class Conversion(Base):
     target_height: Mapped[int | None] = mapped_column(Integer)
     resize_mode: Mapped[str | None] = mapped_column(String(20))
     output_size_bytes: Mapped[int] = mapped_column(BigInteger)
+    params: Mapped[dict[str, Any] | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     image: Mapped["Image"] = relationship(back_populates="conversions")  # noqa: F821

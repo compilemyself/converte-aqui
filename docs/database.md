@@ -9,7 +9,7 @@ O banco relacional é o PostgreSQL. Os arquivos de imagem ficam no armazenamento
 - `id`: chave primária.
 - `name`: nome de exibição.
 - `email`: e-mail único.
-- `password_hash`: hash seguro da senha (provavelmente usando bcrypt, a ser definido com a autenticação); nunca armazenar senha em texto puro.
+- `password_hash`: hash seguro da senha (Argon2); nunca armazenar senha em texto puro.
 - `created_at`: data de criação.
 
 ### images
@@ -33,6 +33,7 @@ O banco relacional é o PostgreSQL. Os arquivos de imagem ficam no armazenamento
 - `target_width` e `target_height`: dimensões solicitadas.
 - `resize_mode`: estratégia de ajuste de proporção, quando aplicável: `contain` (preserva a imagem inteira, podendo gerar margens), `cover` (cobre a área de destino, cortando o excedente) ou `stretch` (ajusta os dois eixos independentemente e deforma a imagem).
 - `output_size_bytes`: tamanho resultante.
+- `params`: objeto JSON (JSONB) com o conjunto completo de parâmetros de processamento informados na conversão (`ProcessingParams`). As colunas acima continuam sendo o resumo validado pelo banco; `params` preserva os demais parâmetros para o histórico.
 - `created_at`: data da conversão.
 
 ## Relacionamentos
@@ -44,7 +45,7 @@ As operações devem verificar se a imagem pertence ao usuário autenticado. Exc
 
 ## Estado da implementação
 
-- As tabelas `users`, `images` e `conversions` estão criadas pelo script `backend/sql/001_criar_tabelas.sql`; o script `002_dados_teste.sql` insere dados fictícios para testes (nos quais os caminhos seguem o formato `originals/{id_do_usuário}/{arquivo}`, relativo a `STORAGE_ROOT`).
+- As tabelas `users`, `images` e `conversions` estão criadas pelo script `backend/sql/001_criar_tabelas.sql`; o script `003_conversion_params.sql` acrescenta a coluna `params` em `conversions`; o script `002_dados_teste.sql` insere dados fictícios para testes (nos quais os caminhos seguem o formato `originals/{id_do_usuário}/{arquivo}`, relativo a `STORAGE_ROOT`).
 - Os modelos SQLAlchemy correspondentes estão em `backend/app/models/`.
 - Restrições aplicadas no banco: e-mail único, formatos aceitos (`jpeg`, `png`, `webp`), qualidade entre 1 e 100, dimensões e tamanhos positivos e exclusão em cascata (usuário → imagens → conversões). Há índices em `images(user_id)` e `conversions(image_id)`, que aceleram as consultas por proprietário e por imagem.
 - O banco de desenvolvimento compartilhado está no Supabase (PostgreSQL 17 gerenciado); o Docker Compose (PostgreSQL 18) segue como alternativa local. A API escolhe a conexão pela variável `DATABASE_URL`. No Supabase, o RLS está ativado sem políticas nas três tabelas, de modo que os dados só são acessados pela API, por conexão direta. Os comandos para ativá-lo estão no README.
