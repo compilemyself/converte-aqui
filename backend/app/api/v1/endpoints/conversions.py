@@ -1,8 +1,10 @@
 import logging
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -21,7 +23,12 @@ from app.services.image_processing import (
     UnsupportedFormatError,
     process_image,
 )
-from app.services.storage import FileStorage, get_file_storage
+from app.services.storage import (
+    InvalidStoragePathError,
+    StorageOperationError,
+    SupabaseStorage,
+    get_storage,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Conversões"])
@@ -61,6 +68,24 @@ def _download_name(filename: str, output_format: str) -> str:
     return f"{stem}-convertida.{extension}"
 
 
+def _attachment_response(content: bytes, mime_type: str, filename: str) -> Response:
+    return Response(
+        content=content,
+        media_type=mime_type,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+    )
+
+
+def _restore_after_failed_delete(storage: SupabaseStorage, backups: dict[str, Path], user_id: int) -> None:
+    try:
+        storage.restore_objects(backups, user_id)
+    except Exception:
+        logger.critical(
+            "Não foi possível restaurar um objeto após uma falha na exclusão; verifique o Supabase Storage.",
+            exc_info=True,
+        )
+
+
 @router.post(
     "/images/{image_id}/conversions",
     response_model=ConversionRead,
@@ -71,7 +96,7 @@ def create_conversion(
     params: ProcessingParams,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-    storage: FileStorage = Depends(get_file_storage),
+    storage: SupabaseStorage = Depends(get_storage),
     processing_slot: None = Depends(acquire_processing_slot),
 ) -> ConversionRead:
     rate_limiter.check("image-conversion", str(current_user.id), limit=20, window_seconds=600)
@@ -80,31 +105,36 @@ def create_conversion(
     )
     if image is None:
         raise HTTPException(status_code=404, detail="Imagem não encontrada.")
-    try:
-        source_path = storage.resolve(image.storage_path)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail="Arquivo original não encontrado.") from exc
-    if not source_path.is_file():
-        raise HTTPException(status_code=404, detail="Arquivo original não encontrado.")
 
     extension = FORMAT_EXTENSIONS[params.output_format]
-    relative_path, destination_path = storage.new_converted_path(extension)
+    mime_type = FORMAT_MIME_TYPES[params.output_format]
+    uploaded_path = None
     try:
-        result = process_image(source_path, destination_path, params)
+        with TemporaryDirectory(prefix="converteaqui-conversion-") as temporary_directory:
+            temporary_root = Path(temporary_directory)
+            source_path = temporary_root / "original.bin"
+            destination_path = temporary_root / f"converted.{extension}"
+            storage.download_to_file(image.storage_path, current_user.id, source_path)
+            result = process_image(source_path, destination_path, params)
+            uploaded_path, output_size = storage.upload_converted(
+                destination_path,
+                current_user.id,
+                extension,
+                mime_type,
+            )
+    except InvalidStoragePathError as exc:
+        raise HTTPException(status_code=404, detail="Arquivo original não encontrado.") from exc
+    except StorageOperationError as exc:
+        raise HTTPException(status_code=503, detail="O armazenamento de arquivos está indisponível.") from exc
     except ImageTooLargeError as exc:
-        storage.delete(relative_path)
         raise HTTPException(status_code=413, detail=str(exc)) from exc
     except UnsupportedFormatError as exc:
-        storage.delete(relative_path)
         raise HTTPException(status_code=415, detail=str(exc)) from exc
     except InvalidImageError as exc:
-        storage.delete(relative_path)
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ValueError as exc:
-        storage.delete(relative_path)
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
-        storage.delete(relative_path)
         logger.exception("Falha inesperada durante o processamento da imagem.")
         raise HTTPException(status_code=500, detail="Não foi possível processar a imagem.") from exc
 
@@ -113,13 +143,13 @@ def create_conversion(
     )
     conversion = Conversion(
         image_id=image.id,
-        output_path=relative_path,
+        output_path=uploaded_path,
         output_format=params.output_format,
         quality=result.quality,
         target_width=result.width,
         target_height=result.height,
         resize_mode=resize_mode,
-        output_size_bytes=result.size_bytes,
+        output_size_bytes=output_size,
         params=params.model_dump(mode="json"),
     )
     try:
@@ -128,7 +158,10 @@ def create_conversion(
         db.refresh(conversion)
     except Exception as exc:
         db.rollback()
-        storage.delete(relative_path)
+        try:
+            storage.delete(uploaded_path, current_user.id)
+        except Exception:
+            logger.critical("Falha ao remover a conversão remota após erro no PostgreSQL.", exc_info=True)
         logger.exception("Falha ao registrar a conversão no banco de dados.")
         raise HTTPException(status_code=500, detail="Não foi possível registrar a conversão.") from exc
     return _conversion_read(conversion)
@@ -162,18 +195,34 @@ def delete_conversion(
     conversion_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-    storage: FileStorage = Depends(get_file_storage),
+    storage: SupabaseStorage = Depends(get_storage),
 ) -> Response:
     conversion = _owned_conversion(db, conversion_id, current_user.id)
-    output_path = conversion.output_path
+    image = db.get(Image, conversion.image_id)
+    if image is None:
+        raise HTTPException(status_code=404, detail="Conversão não encontrada.")
     try:
-        db.delete(conversion)
-        db.commit()
+        with TemporaryDirectory(prefix="converteaqui-delete-") as temporary_directory:
+            backups = storage.backup_objects([conversion.output_path], current_user.id, Path(temporary_directory))
+            try:
+                db.delete(conversion)
+                storage.delete(conversion.output_path, current_user.id)
+                db.commit()
+            except Exception:
+                db.rollback()
+                _restore_after_failed_delete(storage, backups, current_user.id)
+                raise
+    except InvalidStoragePathError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="A conversão possui uma referência de armazenamento antiga ou inválida; é necessária uma migração do arquivo.",
+        ) from exc
+    except StorageOperationError as exc:
+        logger.exception("Falha na exclusão do arquivo da conversão.")
+        raise HTTPException(status_code=503, detail="Não foi possível concluir a exclusão no armazenamento.") from exc
     except Exception as exc:
-        db.rollback()
-        logger.exception("Falha ao excluir a conversão no banco de dados.")
+        logger.exception("Falha ao excluir a conversão e seu registro.")
         raise HTTPException(status_code=500, detail="Não foi possível excluir a conversão.") from exc
-    storage.delete(output_path)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -182,20 +231,20 @@ def download_conversion(
     conversion_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-    storage: FileStorage = Depends(get_file_storage),
-) -> FileResponse:
+    storage: SupabaseStorage = Depends(get_storage),
+) -> Response:
     conversion = _owned_conversion(db, conversion_id, current_user.id)
     image = db.get(Image, conversion.image_id)
     if image is None:
         raise HTTPException(status_code=404, detail="Conversão não encontrada.")
     try:
-        path = storage.resolve(conversion.output_path)
-    except ValueError as exc:
+        content = storage.download_bytes(conversion.output_path, current_user.id)
+    except InvalidStoragePathError as exc:
         raise HTTPException(status_code=404, detail="Arquivo convertido não encontrado.") from exc
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="Arquivo convertido não encontrado.")
-    return FileResponse(
-        path,
-        media_type=FORMAT_MIME_TYPES[conversion.output_format],
-        filename=_download_name(image.original_filename, conversion.output_format),
+    except StorageOperationError as exc:
+        raise HTTPException(status_code=503, detail="Não foi possível recuperar o arquivo convertido.") from exc
+    return _attachment_response(
+        content,
+        FORMAT_MIME_TYPES[conversion.output_format],
+        _download_name(image.original_filename, conversion.output_format),
     )

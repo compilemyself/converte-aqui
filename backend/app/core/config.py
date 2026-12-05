@@ -1,4 +1,3 @@
-from pathlib import Path
 from typing import Literal
 
 from pydantic import Field
@@ -13,20 +12,14 @@ class Settings(BaseSettings):
     )
 
     database_url: str
-    storage_root: str = "../storage"
     max_upload_mb: int = Field(default=10, ge=1, le=100)
     secret_key: str | None = None
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = Field(default=60, ge=1, le=1440)
     environment: Literal["development", "production"] = "development"
-
-    @property
-    def storage_path(self) -> Path:
-        configured_path = Path(self.storage_root)
-        if configured_path.is_absolute():
-            return configured_path.resolve()
-        backend_root = Path(__file__).resolve().parents[2]
-        return (backend_root / configured_path).resolve()
+    supabase_url: str | None = None
+    supabase_service_role_key: str | None = None
+    supabase_storage_bucket: str = "converte-aqui"
 
 
 settings = Settings()

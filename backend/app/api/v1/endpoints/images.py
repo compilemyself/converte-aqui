@@ -1,8 +1,10 @@
 import logging
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -15,7 +17,13 @@ from app.models import Conversion, Image, User
 from app.schemas.conversion import ConversionRead
 from app.schemas.image import ImageDetail, ImageRead, ImageUpdate
 from app.services.image_processing import ImageTooLargeError, InvalidImageError, UnsupportedFormatError
-from app.services.storage import FileStorage, UploadTooLargeError, get_file_storage
+from app.services.storage import (
+    InvalidStoragePathError,
+    StorageOperationError,
+    SupabaseStorage,
+    UploadTooLargeError,
+    get_storage,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/images", tags=["Imagens"])
@@ -27,6 +35,14 @@ def _download_name(filename: str, image_format: str) -> str:
         stem = "imagem"
     extension = {"jpeg": "jpg", "png": "png", "webp": "webp"}[image_format]
     return f"{stem}.{extension}"
+
+
+def _attachment_response(content: bytes, mime_type: str, filename: str) -> Response:
+    return Response(
+        content=content,
+        media_type=mime_type,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+    )
 
 
 def _image_read(image: Image) -> ImageRead:
@@ -60,19 +76,28 @@ def _owned_image(db: Session, image_id: int, user_id: int, with_conversions: boo
     return image
 
 
+def _restore_after_failed_delete(storage: SupabaseStorage, backups: dict[str, Path], user_id: int) -> None:
+    try:
+        storage.restore_objects(backups, user_id)
+    except Exception:
+        logger.critical(
+            "Não foi possível restaurar todos os objetos após uma falha na exclusão; verifique o Supabase Storage.",
+            exc_info=True,
+        )
+
+
 @router.post("", response_model=ImageRead, status_code=status.HTTP_201_CREATED)
 def upload_image(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-    storage: FileStorage = Depends(get_file_storage),
+    storage: SupabaseStorage = Depends(get_storage),
     processing_slot: None = Depends(acquire_processing_slot),
 ) -> ImageRead:
     rate_limiter.check("image-upload", str(current_user.id), limit=10, window_seconds=600)
     max_bytes = settings.max_upload_mb * 1024 * 1024
-    stored = None
     try:
-        stored = storage.save_original(file.file, max_bytes=max_bytes)
+        stored = storage.save_original(file.file, max_bytes=max_bytes, user_id=current_user.id)
     except UploadTooLargeError as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc
     except ImageTooLargeError as exc:
@@ -81,6 +106,8 @@ def upload_image(
         raise HTTPException(status_code=415, detail=str(exc)) from exc
     except InvalidImageError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except StorageOperationError as exc:
+        raise HTTPException(status_code=503, detail="O armazenamento de arquivos está indisponível.") from exc
     except Exception as exc:
         logger.exception("Falha ao armazenar o upload.")
         raise HTTPException(status_code=500, detail="Não foi possível armazenar a imagem.") from exc
@@ -104,7 +131,10 @@ def upload_image(
         db.refresh(image)
     except Exception as exc:
         db.rollback()
-        storage.delete(stored.relative_path)
+        try:
+            storage.delete(stored.relative_path, current_user.id)
+        except Exception:
+            logger.critical("Falha ao remover o upload remoto após erro no PostgreSQL.", exc_info=True)
         logger.exception("Falha ao registrar o upload no banco de dados.")
         raise HTTPException(status_code=500, detail="Não foi possível registrar a imagem.") from exc
     return _image_read(image)
@@ -158,19 +188,34 @@ def delete_image(
     image_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-    storage: FileStorage = Depends(get_file_storage),
+    storage: SupabaseStorage = Depends(get_storage),
 ) -> Response:
     image = _owned_image(db, image_id, current_user.id, with_conversions=True)
     paths = [image.storage_path, *(item.output_path for item in image.conversions)]
     try:
-        db.delete(image)
-        db.commit()
+        with TemporaryDirectory(prefix="converteaqui-delete-") as temporary_directory:
+            backups = storage.backup_objects(paths, current_user.id, Path(temporary_directory))
+            try:
+                for conversion in image.conversions:
+                    db.delete(conversion)
+                db.delete(image)
+                storage.delete_many(paths, current_user.id)
+                db.commit()
+            except Exception:
+                db.rollback()
+                _restore_after_failed_delete(storage, backups, current_user.id)
+                raise
+    except InvalidStoragePathError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="A imagem possui referências de armazenamento antigas ou inválidas; é necessária uma migração dos arquivos.",
+        ) from exc
+    except StorageOperationError as exc:
+        logger.exception("Falha na exclusão dos arquivos da imagem.")
+        raise HTTPException(status_code=503, detail="Não foi possível concluir a exclusão no armazenamento.") from exc
     except Exception as exc:
-        db.rollback()
-        logger.exception("Falha ao excluir a imagem no banco de dados.")
+        logger.exception("Falha ao excluir a imagem e seus registros.")
         raise HTTPException(status_code=500, detail="Não foi possível excluir a imagem.") from exc
-    for relative_path in paths:
-        storage.delete(relative_path)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -179,17 +224,13 @@ def download_image(
     image_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-    storage: FileStorage = Depends(get_file_storage),
-) -> FileResponse:
+    storage: SupabaseStorage = Depends(get_storage),
+) -> Response:
     image = _owned_image(db, image_id, current_user.id)
     try:
-        path = storage.resolve(image.storage_path)
-    except ValueError as exc:
+        content = storage.download_bytes(image.storage_path, current_user.id)
+    except InvalidStoragePathError as exc:
         raise HTTPException(status_code=404, detail="Arquivo original não encontrado.") from exc
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="Arquivo original não encontrado.")
-    return FileResponse(
-        path,
-        media_type=image.mime_type,
-        filename=_download_name(image.original_filename, image.format),
-    )
+    except StorageOperationError as exc:
+        raise HTTPException(status_code=503, detail="Não foi possível recuperar o arquivo original.") from exc
+    return _attachment_response(content, image.mime_type, _download_name(image.original_filename, image.format))
