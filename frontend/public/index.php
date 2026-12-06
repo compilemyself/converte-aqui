@@ -108,7 +108,6 @@ if (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') {
     <main id="main" class="container main" tabindex="-1">
         <p class="boot-state" id="boot-state" role="status">Carregando…</p>
 
-        <!-- Visitante: apresentação curta + entrar/criar conta -->
         <section class="view view-auth" id="view-auth" aria-labelledby="auth-headline" hidden>
             <div class="auth-intro">
                 <p class="eyebrow">Imagens no tamanho certo.</p>
@@ -170,7 +169,6 @@ if (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') {
             </div>
         </section>
 
-        <!-- Ferramenta de conversão -->
         <section class="view" id="view-converter" aria-labelledby="converter-headline" hidden>
             <div class="page-head">
                 <div>
@@ -179,7 +177,6 @@ if (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') {
                 </div>
             </div>
 
-            <!-- Etapa 1: seleção do arquivo -->
             <div class="stage" id="stage-select">
                 <div class="dropzone" id="dropzone">
                     <input class="visually-hidden" type="file" id="file-input" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" aria-describedby="dropzone-rules">
@@ -192,7 +189,6 @@ if (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') {
                 </div>
                 <p class="field-error dropzone-error" id="dropzone-error" role="alert" hidden></p>
 
-                <!-- Arquivo selecionado, ainda não enviado -->
                 <div class="card file-card" id="file-card" hidden>
                     <div class="file-thumb checker">
                         <img id="file-thumb" alt="Pré-visualização local da imagem selecionada">
@@ -213,7 +209,6 @@ if (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') {
                 </div>
             </div>
 
-            <!-- Etapa 2: edição, comparação e resultado -->
             <div class="stage" id="stage-edit" hidden>
                 <div class="edit-bar">
                     <div class="edit-bar-file">
@@ -279,11 +274,26 @@ if (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') {
 
                         <fieldset class="group" id="quality-group">
                             <legend>Compressão</legend>
+                            <div class="field" id="quality-mode-panel">
+                                <span class="sublabel">Controle de qualidade</span>
+                                <div class="segmented segmented-2" style="grid-template-columns: repeat(2, minmax(0, 1fr));">
+                                    <label><input type="radio" name="quality_mode" value="manual" checked><span>Manual</span></label>
+                                    <label><input type="radio" name="quality_mode" value="psnr"><span>Por PSNR</span></label>
+                                </div>
+                            </div>
                             <div class="presets" role="group" aria-label="Níveis de compressão">
                                 <button type="button" class="chip" data-quality-preset="90">Alta qualidade</button>
                                 <button type="button" class="chip" data-quality-preset="80">Equilibrada</button>
                                 <button type="button" class="chip" data-quality-preset="60">Leve</button>
                                 <button type="button" class="chip" data-quality-preset="40">Máxima redução</button>
+                            </div>
+                            <div class="field" id="psnr-field" hidden>
+                                <div class="range-head">
+                                    <label for="psnr-target">PSNR mínimo desejado</label>
+                                    <output for="psnr-target" id="psnr-output">35,0 dB</output>
+                                </div>
+                                <input type="range" id="psnr-target" name="psnr_target_db" min="20" max="50" step="0.5" value="35" aria-describedby="psnr-hint">
+                                <p class="field-hint" id="psnr-hint">A API ajustará a qualidade automaticamente para atingir esta meta. Metas mais altas tendem a gerar arquivos maiores.</p>
                             </div>
                             <div class="field">
                                 <div class="range-head">
@@ -410,7 +420,6 @@ if (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') {
             </div>
         </section>
 
-        <!-- Histórico -->
         <section class="view" id="view-history" aria-labelledby="history-headline" hidden>
             <div class="page-head">
                 <div>
