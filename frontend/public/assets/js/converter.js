@@ -29,8 +29,6 @@ const state = {
 let previewTimer = null;
 let onChange = () => {};
 
-/* ---------- Etapa 1: seleção ---------- */
-
 function showStage(name) {
   $('#stage-select').hidden = name !== 'select';
   $('#stage-edit').hidden = name !== 'edit';
@@ -113,8 +111,6 @@ async function uploadSelected() {
   }
 }
 
-/* ---------- Etapa 2: edição ---------- */
-
 function clearEditState() {
   window.clearTimeout(previewTimer);
   state.previewSeq += 1;
@@ -163,19 +159,76 @@ function describeDimensions(params, mode) {
 function describeQuality(params) {
   if (params.output_format === 'png') return 'Não se aplica (PNG sem perdas)';
   if (params.lossless) return 'Sem perdas';
+  if (params.quality_mode === 'psnr') return `Automática (PSNR ${Number(params.psnr_target_db).toFixed(1)} dB)`;
   return String(params.quality);
+}
+
+function initQualityModeControls() {
+  const group = $('#quality-group');
+  if (!group || $('#quality-mode-panel')) return;
+  const modePanel = document.createElement('div');
+  modePanel.id = 'quality-mode-panel';
+  modePanel.className = 'field';
+  modePanel.innerHTML = `
+    <span class="sublabel">Controle de qualidade</span>
+    <div class="segmented segmented-2">
+      <label><input type="radio" name="quality_mode" value="manual" checked><span>Manual</span></label>
+      <label><input type="radio" name="quality_mode" value="psnr"><span>Por PSNR</span></label>
+    </div>`;
+  modePanel.querySelector('.segmented').style.gridTemplateColumns = 'repeat(2, minmax(0, 1fr))';
+  group.insertBefore(modePanel, group.querySelector('.presets'));
+
+  const targetPanel = document.createElement('div');
+  targetPanel.id = 'psnr-field';
+  targetPanel.className = 'field';
+  targetPanel.hidden = true;
+  targetPanel.innerHTML = `
+    <div class="range-head">
+      <label for="psnr-target">PSNR mínimo desejado</label>
+      <output for="psnr-target" id="psnr-output">35,0 dB</output>
+    </div>
+    <input type="range" id="psnr-target" name="psnr_target_db" min="20" max="50" step="0.5" value="35" aria-describedby="psnr-hint">
+    <p class="field-hint" id="psnr-hint">A API ajustará a qualidade automaticamente para atingir esta meta. Metas mais altas tendem a gerar arquivos maiores.</p>`;
+  group.insertBefore(targetPanel, $('#quality').closest('.field'));
+}
+
+function readEditorParams(form) {
+  const result = readParams(form);
+  const qualityMode = form.querySelector('input[name="quality_mode"]:checked')?.value || 'manual';
+  result.params.quality_mode = qualityMode;
+  if (qualityMode === 'psnr') {
+    result.params.psnr_target_db = Number(form.querySelector('[name="psnr_target_db"]').value);
+  }
+  return result;
+}
+
+function psnrText(conversion) {
+  if (conversion.psnr_exact_match) return '∞ dB (pixels idênticos)';
+  if (conversion.psnr_db !== null && conversion.psnr_db !== undefined && Number.isFinite(Number(conversion.psnr_db))) {
+    return `${Number(conversion.psnr_db).toFixed(1)} dB`;
+  }
+  return null;
 }
 
 function updateEditor() {
   const form = $('#editor-form');
-  const { params, mode, errors } = readParams(form);
+  const outputFormat = form.querySelector('input[name="output_format"]:checked')?.value || 'webp';
+  const losslessSelected = outputFormat === 'webp' && $('#lossless').checked;
+  const psnrRadio = form.querySelector('input[name="quality_mode"][value="psnr"]');
+  const manualRadio = form.querySelector('input[name="quality_mode"][value="manual"]');
+  const psnrAllowed = outputFormat !== 'png' && !losslessSelected;
+  if (!psnrAllowed && psnrRadio.checked) manualRadio.checked = true;
+  psnrRadio.disabled = !psnrAllowed;
 
-  // Visibilidade e estados dos controles.
+  const { params, mode, errors } = readEditorParams(form);
   const isPng = params.output_format === 'png';
   const isWebp = params.output_format === 'webp';
+  const isPsnr = params.quality_mode === 'psnr';
   $('#lossless-field').hidden = !isWebp;
-  const qualityOff = isPng || params.lossless;
+  const qualityOff = isPng || params.lossless || isPsnr;
   $('#quality').disabled = qualityOff;
+  $('#psnr-field').hidden = !isPsnr;
+  $('#psnr-output').textContent = `${Number(params.psnr_target_db || 35).toFixed(1).replace('.', ',')} dB`;
   $$('[data-quality-preset]').forEach((chip) => {
     chip.disabled = qualityOff;
     chip.setAttribute('aria-pressed', String(!qualityOff && Number(chip.dataset.qualityPreset) === params.quality));
@@ -185,7 +238,9 @@ function updateEditor() {
     ? 'PNG é um formato sem perdas: a qualidade não se aplica. A API aplica otimização sem perdas.'
     : params.lossless
       ? 'Modo sem perdas ativo: a qualidade não é usada.'
-      : 'Valores menores geram arquivos menores, com mais perda visual.';
+      : isPsnr
+        ? 'A qualidade será escolhida automaticamente pela API com base no PSNR mínimo desejado.'
+        : 'Valores menores geram arquivos menores, com mais perda visual.';
 
   $('#ratio-panel').hidden = mode !== 'ratio';
   $('#custom-panel').hidden = mode !== 'custom';
@@ -194,7 +249,6 @@ function updateEditor() {
   $$('input[name="fit"]').forEach((radio) => { radio.disabled = !bothSides; });
   $('#fit-hint').hidden = bothSides;
 
-  // Erros de validação dos campos.
   const plan = state.sourceImage
     ? planOutput(state.sourceImage.naturalWidth, state.sourceImage.naturalHeight, params)
     : null;
@@ -204,7 +258,6 @@ function updateEditor() {
   $('#height').setAttribute('aria-invalid', errors.custom ? 'true' : 'false');
   const hasErrors = Boolean(referenceError || errors.custom);
 
-  // Resumo dos parâmetros.
   fillMeta($('#params-summary'), [
     ['Formato', formatName(params.output_format)],
     ['Qualidade', describeQuality(params)],
@@ -215,7 +268,6 @@ function updateEditor() {
   $('#params-json').textContent = JSON.stringify(params, null, 2);
   $('#convert-button').disabled = hasErrors || state.busy;
 
-  // Se os parâmetros mudaram depois da última conversão, volta para a prévia.
   const key = JSON.stringify(params);
   if (state.conversion && key !== state.convertedKey && state.outputMode === 'result') state.outputMode = 'preview';
   state.currentKey = key;
@@ -259,18 +311,26 @@ function renderOutput(placeholder = '', keepImage = false) {
   if (showResult) {
     const c = state.conversion;
     $('#output-title').textContent = 'Resultado';
-    badge.className = 'badge badge-success';
-    badge.textContent = 'Salvo no histórico';
+    badge.className = c.psnr_target_met === false ? 'badge badge-warning' : 'badge badge-success';
+    badge.textContent = c.psnr_target_met === false ? 'Meta PSNR não atingida' : 'Salvo no histórico';
     if (state.resultUrl) img.src = state.resultUrl; else img.removeAttribute('src');
     img.alt = `Resultado convertido em ${formatName(c.output_format)}`;
     const delta = sizeDelta(original, c.output_size_bytes);
-    fillMeta($('#output-meta'), [
+    const rows = [
       ['Formato', formatName(c.output_format)],
       ['Dimensões', formatDimensions(c.target_width, c.target_height)],
       ['Tamanho', formatBytes(c.output_size_bytes)],
       ['Diferença', delta.label, `delta-${delta.tone}`],
-    ]);
-    note.textContent = state.resultUrl ? 'Arquivo definitivo gerado pela API.' : 'Não foi possível carregar a visualização do arquivo salvo; o download continua disponível.';
+    ];
+    const measuredPsnr = psnrText(c);
+    if (measuredPsnr) rows.push(['PSNR alcançado', measuredPsnr]);
+    if (c.psnr_target_db !== null && c.psnr_target_db !== undefined) {
+      rows.push(['Meta mínima', `${Number(c.psnr_target_db).toFixed(1)} dB`]);
+    }
+    fillMeta($('#output-meta'), rows);
+    const notes = [state.resultUrl ? 'Arquivo definitivo gerado pela API.' : 'Não foi possível carregar a visualização do arquivo salvo; o download continua disponível.'];
+    if (c.psnr_target_met === false) notes.push('A meta não foi alcançada nem com qualidade 95; o resultado usa o maior nível de qualidade disponível.');
+    note.textContent = notes.join(' ');
     holder.hidden = true;
     return;
   }
@@ -286,12 +346,16 @@ function renderOutput(placeholder = '', keepImage = false) {
       ['Formato', formatName(info.params.output_format)],
       ['Dimensões', formatDimensions(info.plan.width, info.plan.height)],
     ];
-    if (info.estimatedBytes !== null) {
+    if (info.params.quality_mode === 'psnr') {
+      rows.push(['Meta PSNR', `${Number(info.params.psnr_target_db).toFixed(1)} dB`]);
+    } else if (info.estimatedBytes !== null) {
       const delta = sizeDelta(original, info.estimatedBytes);
       rows.push(['Tamanho estimado', `≈ ${formatBytes(info.estimatedBytes)}`], ['Diferença estimada', delta.label, `delta-${delta.tone}`]);
     }
     fillMeta($('#output-meta'), rows);
-    const notes = ['Estimativa do navegador. O arquivo definitivo é criado pela API ao clicar em “Converter imagem”.'];
+    const notes = [info.params.quality_mode === 'psnr'
+      ? 'Prévia ilustrativa do navegador. A API escolherá a qualidade e calculará o PSNR do arquivo definitivo.'
+      : 'Estimativa do navegador. O arquivo definitivo é criado pela API ao clicar em “Converter imagem”.'];
     if (info.plan.cropped) notes.push('As bordas serão recortadas para caber na proporção escolhida.');
     if (info.plan.keptOriginal) notes.push('Sem ampliação: o tamanho original será mantido.');
     if (info.estimateNote) notes.push(info.estimateNote);
@@ -308,7 +372,7 @@ function renderOutput(placeholder = '', keepImage = false) {
 async function convert(event) {
   event.preventDefault();
   if (!state.record || state.busy) return;
-  const { params, errors } = readParams($('#editor-form'));
+  const { params, errors } = readEditorParams($('#editor-form'));
   if (Object.keys(errors).length) { updateEditor(); return; }
 
   const button = $('#convert-button');
@@ -326,7 +390,11 @@ async function convert(event) {
     } catch { /* a visualização falhou; o card mostra os dados e o download */ }
     renderOutput();
     renderResultCard();
-    toast('Conversão concluída e salva no histórico.', 'success');
+    if (conversion.psnr_target_met === false) {
+      toast('Conversão concluída, mas a meta PSNR não pôde ser alcançada.', 'info');
+    } else {
+      toast('Conversão concluída e salva no histórico.', 'success');
+    }
     onChange();
   } catch (error) {
     showAlert(alert, errorMessage(error), error.details);
@@ -341,14 +409,22 @@ function renderResultCard() {
   const c = state.conversion;
   if (!c) return;
   const delta = sizeDelta(state.record.size_bytes, c.output_size_bytes);
-  fillMeta($('#result-stats'), [
+  const rows = [
     ['Formato', formatName(c.output_format)],
     ['Dimensões', formatDimensions(c.target_width, c.target_height)],
     ['Original', formatBytes(state.record.size_bytes)],
     ['Resultado', formatBytes(c.output_size_bytes)],
     ['Diferença', delta.label, `delta-${delta.tone}`],
-  ]);
-  $('#result-date').textContent = `Conversão nº ${c.id} · ${formatDate(c.created_at)}${c.quality ? ` · qualidade ${c.quality}` : ''}`;
+  ];
+  const measuredPsnr = psnrText(c);
+  if (measuredPsnr) rows.push(['PSNR alcançado', measuredPsnr]);
+  if (c.psnr_target_db !== null && c.psnr_target_db !== undefined) {
+    rows.push(['Meta PSNR', `${Number(c.psnr_target_db).toFixed(1)} dB`]);
+  }
+  fillMeta($('#result-stats'), rows);
+  const quality = c.quality ? ` · qualidade ${c.quality}` : '';
+  const targetStatus = c.psnr_target_met === false ? ' · meta não atingida' : '';
+  $('#result-date').textContent = `Conversão nº ${c.id} · ${formatDate(c.created_at)}${quality}${targetStatus}`;
   const card = $('#result-card');
   card.hidden = false;
   card.focus({ preventScroll: true });
@@ -367,8 +443,6 @@ async function download(url, button, fallbackName) {
   }
 }
 
-/* ---------- API pública do módulo ---------- */
-
 export function resetConverter() {
   state.selectSeq += 1;
   clearLocalFile();
@@ -377,7 +451,6 @@ export function resetConverter() {
   showStage('select');
 }
 
-/** Abre uma imagem já salva (vinda do histórico) para gerar uma nova versão. */
 export async function openImageForEditing(record) {
   const { blob } = await fetchFile(record.download_url);
   const url = urls.create(blob);
@@ -391,7 +464,6 @@ export async function openImageForEditing(record) {
   }
 }
 
-/** Limpa tudo (logout). */
 export function disposeConverter() {
   resetConverter();
   urls.clear();
@@ -399,6 +471,7 @@ export function disposeConverter() {
 
 export function initConverter({ onHistoryChanged }) {
   onChange = onHistoryChanged || onChange;
+  initQualityModeControls();
   initDropzone((file, notice) => { selectFile(file, notice); });
   $('#upload-button').addEventListener('click', uploadSelected);
   $('#file-clear-button').addEventListener('click', () => { clearLocalFile(); $('#file-input').focus(); });

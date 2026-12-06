@@ -35,11 +35,17 @@ router = APIRouter(tags=["Conversões"])
 
 
 def _conversion_read(conversion: Conversion) -> ConversionRead:
+    params = conversion.params or {}
     return ConversionRead(
         id=conversion.id,
         image_id=conversion.image_id,
         output_format=conversion.output_format,
         quality=conversion.quality,
+        quality_mode=params.get("quality_mode", "manual"),
+        psnr_db=params.get("psnr_db"),
+        psnr_exact_match=params.get("psnr_exact_match"),
+        psnr_target_db=params.get("psnr_target_db"),
+        psnr_target_met=params.get("psnr_target_met"),
         target_width=conversion.target_width,
         target_height=conversion.target_height,
         resize_mode=conversion.resize_mode,
@@ -141,6 +147,15 @@ def create_conversion(
     resize_mode = params.fit if params.width is not None and params.height is not None else (
         "cover" if params.aspect_ratio is not None else None
     )
+    stored_params = params.model_dump(mode="json")
+    stored_params["quality"] = result.quality
+    stored_params.update(
+        {
+            "psnr_db": result.psnr_db,
+            "psnr_exact_match": result.psnr_exact_match,
+            "psnr_target_met": result.psnr_target_met,
+        }
+    )
     conversion = Conversion(
         image_id=image.id,
         output_path=uploaded_path,
@@ -150,7 +165,7 @@ def create_conversion(
         target_height=result.height,
         resize_mode=resize_mode,
         output_size_bytes=output_size,
-        params=params.model_dump(mode="json"),
+        params=stored_params,
     )
     try:
         db.add(conversion)

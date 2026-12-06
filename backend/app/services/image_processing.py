@@ -1,13 +1,16 @@
+import math
 import os
+import shutil
 import uuid
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 ACCEPTED_FORMATS = {"JPEG", "PNG", "WEBP"}
-MAX_PIXELS = 16_000_000  # ~16 megapixels
+MAX_PIXELS = 16_000_000
 MAX_OUTPUT_PIXELS = 16_000_000
 MAX_OUTPUT_DIMENSION = 8000
 FORMAT_EXTENSIONS = {"jpeg": "jpg", "png": "png", "webp": "webp"}
@@ -35,6 +38,10 @@ class ProcessingResult:
     height: int
     size_bytes: int
     quality: int | None
+    psnr_db: float | None = None
+    psnr_exact_match: bool | None = None
+    psnr_target_db: float | None = None
+    psnr_target_met: bool | None = None
 
 
 def open_image(path: Path) -> Image.Image:
@@ -140,27 +147,89 @@ def _prepare_mode(image: Image.Image, output_format: str) -> Image.Image:
     return image.convert("RGB")
 
 
-def _save(image: Image.Image, temporary_path: Path, params: object) -> int | None:
+def _save(image: Image.Image, temporary_path: Path, params: object, quality: int | None = None) -> int | None:
+    effective_quality = params.quality if quality is None else quality
     profile = image.info.get("icc_profile")
     save_options = {"icc_profile": profile} if profile else {}
     if params.output_format == "jpeg":
         image.save(
             temporary_path,
             format="JPEG",
-            quality=params.quality,
+            quality=effective_quality,
             optimize=True,
             progressive=True,
             **save_options,
         )
-        return params.quality
+        return effective_quality
     if params.output_format == "webp":
         webp_options = {"format": "WEBP", "method": 4, "lossless": params.lossless, **save_options}
         if not params.lossless:
-            webp_options["quality"] = params.quality
+            webp_options["quality"] = effective_quality
         image.save(temporary_path, **webp_options)
-        return None if params.lossless else params.quality
+        return None if params.lossless else effective_quality
     image.save(temporary_path, format="PNG", optimize=True, **save_options)
     return None
+
+
+def _calculate_psnr(reference: Image.Image, reconstructed: Image.Image) -> float:
+    if reference.size != reconstructed.size:
+        raise ValueError("As imagens precisam ter as mesmas dimensões para calcular o PSNR.")
+    reference_array = np.asarray(reference, dtype=np.uint8)
+    reconstructed_image = reconstructed if reconstructed.mode == reference.mode else reconstructed.convert(reference.mode)
+    reconstructed_array = np.asarray(reconstructed_image, dtype=np.uint8)
+    if reference_array.shape != reconstructed_array.shape:
+        raise ValueError("As imagens precisam ter a mesma representação para calcular o PSNR.")
+    squared_error = 0
+    for start in range(0, reference_array.shape[0], 256):
+        reference_rows = reference_array[start:start + 256].astype(np.int16)
+        reconstructed_rows = reconstructed_array[start:start + 256].astype(np.int16)
+        difference = reference_rows - reconstructed_rows
+        squared_error += int(np.square(difference, dtype=np.int32).sum(dtype=np.int64))
+    mse = squared_error / reference_array.size
+    if mse == 0:
+        return math.inf
+    return 10 * math.log10((255 ** 2) / mse)
+
+
+def _find_quality_for_psnr(
+    image: Image.Image,
+    temporary_path: Path,
+    params: object,
+) -> tuple[int, float, bool]:
+    candidate_path = temporary_path.with_name(f".{uuid.uuid4().hex}.candidate")
+    lower = 1
+    upper = 95
+    best_quality = None
+    best_psnr = None
+    best_size = None
+    try:
+        while lower <= upper:
+            quality = (lower + upper) // 2
+            _save(image, candidate_path, params, quality=quality)
+            with Image.open(candidate_path) as reconstructed:
+                psnr = _calculate_psnr(image, reconstructed)
+            if psnr >= params.psnr_target_db:
+                candidate_size = candidate_path.stat().st_size
+                if best_size is None or candidate_size < best_size:
+                    best_quality = quality
+                    best_psnr = psnr
+                    best_size = candidate_size
+                    shutil.copyfile(candidate_path, temporary_path)
+                upper = quality - 1
+            else:
+                lower = quality + 1
+
+        if best_quality is None:
+            best_quality = 95
+            _save(image, candidate_path, params, quality=best_quality)
+            with Image.open(candidate_path) as reconstructed:
+                best_psnr = _calculate_psnr(image, reconstructed)
+            shutil.copyfile(candidate_path, temporary_path)
+            return best_quality, best_psnr, False
+
+        return best_quality, best_psnr, True
+    finally:
+        candidate_path.unlink(missing_ok=True)
 
 
 def process_image(source: Path, destination: Path, params: object) -> ProcessingResult:
@@ -190,8 +259,21 @@ def process_image(source: Path, destination: Path, params: object) -> Processing
 
         destination_path.parent.mkdir(parents=True, exist_ok=True)
         temporary_path = destination_path.with_name(f".{uuid.uuid4().hex}.tmp")
-        effective_quality = _save(prepared_image, temporary_path, params)
+        if params.quality_mode == "psnr":
+            effective_quality, psnr_db, psnr_target_met = _find_quality_for_psnr(
+                prepared_image, temporary_path, params
+            )
+        else:
+            effective_quality = _save(prepared_image, temporary_path, params)
+            psnr_db = None
+            psnr_target_met = None
+            if params.output_format in {"jpeg", "webp"} and not params.lossless:
+                with Image.open(temporary_path) as reconstructed:
+                    psnr_db = _calculate_psnr(prepared_image, reconstructed)
+
         os.replace(temporary_path, destination_path)
+        psnr_exact_match = math.isinf(psnr_db) if psnr_db is not None else None
+        stored_psnr = None if psnr_exact_match else psnr_db
 
         return ProcessingResult(
             output_path=destination_path,
@@ -200,6 +282,10 @@ def process_image(source: Path, destination: Path, params: object) -> Processing
             height=output_height,
             size_bytes=destination_path.stat().st_size,
             quality=effective_quality,
+            psnr_db=stored_psnr,
+            psnr_exact_match=psnr_exact_match,
+            psnr_target_db=params.psnr_target_db,
+            psnr_target_met=psnr_target_met,
         )
     finally:
         if temporary_path is not None:

@@ -100,9 +100,18 @@ function iconButton(label, iconName, onClick, extraClass = 'btn-ghost') {
     icon(iconName), h('span', { text: label.short || label }));
 }
 
+function psnrLabel(conversion) {
+  if (conversion.psnr_exact_match) return 'PSNR ∞ dB';
+  if (conversion.psnr_db !== null && conversion.psnr_db !== undefined && Number.isFinite(Number(conversion.psnr_db))) {
+    return `PSNR ${Number(conversion.psnr_db).toFixed(1)} dB`;
+  }
+  return null;
+}
+
 function versionItem(conversion, image) {
   const delta = sizeDelta(image.size_bytes, conversion.output_size_bytes);
   const fitLabel = conversion.resize_mode === 'cover' ? 'recorte' : conversion.resize_mode === 'contain' ? 'conter' : null;
+  const measuredPsnr = psnrLabel(conversion);
   return h('li', { class: 'version' },
     h('div', { class: 'version-info' },
       h('span', { class: 'badge badge-format', text: formatName(conversion.output_format) }),
@@ -110,6 +119,10 @@ function versionItem(conversion, image) {
       h('span', { text: formatBytes(conversion.output_size_bytes) }),
       h('span', { class: `delta-${delta.tone}`, text: delta.label }),
       conversion.quality ? h('span', { class: 'muted', text: `qualidade ${conversion.quality}` }) : null,
+      measuredPsnr ? h('span', { class: 'muted', text: measuredPsnr }) : null,
+      conversion.psnr_target_db !== null && conversion.psnr_target_db !== undefined
+        ? h('span', { class: 'muted', text: `meta ${Number(conversion.psnr_target_db).toFixed(1)} dB${conversion.psnr_target_met === false ? ' não atingida' : ''}` })
+        : null,
       fitLabel ? h('span', { class: 'muted', text: fitLabel }) : null,
       h('span', { class: 'muted', text: formatDate(conversion.created_at) })),
     h('div', { class: 'version-actions' },
@@ -170,7 +183,6 @@ async function loadThumb(node) {
   } catch { /* mantém o ícone */ }
 }
 
-/** Carrega o histórico. Sem force, reutiliza a lista atual se nada mudou. */
 export async function loadHistory(force = false) {
   if (!force && !stale) return;
   const seq = ++loadSeq;
@@ -188,7 +200,7 @@ export async function loadHistory(force = false) {
     const byImage = new Map();
     for (const conversion of conversions) {
       if (!byImage.has(conversion.image_id)) byImage.set(conversion.image_id, []);
-      byImage.get(conversion.image_id).push(conversion); // já vem do mais recente para o mais antigo
+      byImage.get(conversion.image_id).push(conversion);
     }
     const newest = (image) => {
       const versions = byImage.get(image.id) || [];
@@ -204,7 +216,7 @@ export async function loadHistory(force = false) {
     if (!observer) container().querySelectorAll('.history-thumb').forEach(loadThumb);
   } catch (error) {
     if (seq !== loadSeq) return;
-    if (error?.status === 401) return; // a sessão já foi encerrada
+    if (error?.status === 401) return;
     renderError(errorMessage(error));
   } finally {
     if (seq === loadSeq) {

@@ -6,6 +6,7 @@ alembic
 pydantic-settings
 python-multipart
 Pillow
+numpy>=1.26
 pytest
 httpx
 httpx2
