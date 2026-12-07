@@ -1,25 +1,39 @@
-# Análise de riscos
+# Segurança, integridade e riscos
 
-Os riscos abaixo foram identificados no relatório técnico da entrega parcial e são revisados a cada etapa. Medidas ainda em desenvolvimento são requisitos, não capacidades concluídas.
+Este documento reúne as medidas de segurança e integridade já implementadas no ConverteAqui, além das limitações que devem ser consideradas durante o desenvolvimento e a operação. Nenhuma aplicação elimina todos os riscos; o objetivo é reduzir os mais relevantes e explicitar as dependências externas e os pontos que ainda podem evoluir.
 
-## Segurança e integridade dos arquivos
+## Autenticação e acesso aos dados
 
-**Arquivos inválidos ou maliciosos:** podem provocar bugs ou consumo excessivo de recursos. Para reduzir esse risco, serão validados o conteúdo real, o MIME type, a extensão, o tamanho e as dimensões dos arquivos, além da aplicação de limites para uploads. O envio de arquivos ainda não foi implementado, então esse risco passa a valer a partir dessa etapa; por ora, o banco já restringe os formatos a `jpeg`, `png` e `webp`.
+As senhas são armazenadas exclusivamente como hashes gerados com Argon2. A autenticação utiliza tokens JWT assinados com uma `SECRET_KEY` configurada no ambiente do backend. As rotas de imagens e conversões identificam o usuário pelo token e filtram as consultas conforme a propriedade de cada recurso. Quando um recurso pertence a outra conta, a API responde com `404`, evitando revelar sua existência.
 
-**Acesso não autorizado a imagens:** a ausência de verificações adequadas pode permitir que usuários acessem arquivos de outras contas. O tratamento previsto consiste em implementar autenticação e verificar a propriedade dos arquivos em todas as operações. Enquanto isso não existe, as rotas de consulta de imagens ainda não exigem autenticação e não devem ser usadas com dados reais.
+No cliente, o token é mantido em `sessionStorage`, sendo descartado ao encerrar a aba. Essa solução é simples, mas permite que scripts executados na página acessem o token. Para reduzir essa exposição, configuramos uma Content Security Policy sem scripts inline, utilizamos `textContent` para inserir textos dinâmicos e evitamos incluir credenciais em URLs, mensagens ou logs. A adoção de cookies `HttpOnly` exigiria alterações coordenadas no cliente e no backend.
 
-**Exposição de credenciais:** o armazenamento inadequado de credenciais pode comprometer contas e o banco de dados. O arquivo .env já está protegido contra inclusão no Git por meio do .gitignore (apenas o `.env.example` é versionado), o campo `storage_path` não é devolvido pela API e, no Supabase, o RLS está ativado nas três tabelas, sem políticas de acesso. Como a `DATABASE_URL` do banco compartilhado contém credenciais, ela deve ficar apenas no `.env` de cada integrante. Ainda serão implementados o armazenamento de senhas por hash e o uso de HTTPS em ambientes de implantação.
+O Row Level Security (RLS) está habilitado nas tabelas do Supabase, sem políticas de acesso público, e o bucket `converte-aqui` permanece privado. A chave de serviço não é disponibilizada ao navegador: as operações de armazenamento passam pelo backend, que verifica a propriedade do caminho antes de recuperar ou excluir objetos. As credenciais do PostgreSQL e do Supabase são mantidas em variáveis de ambiente, fora do controle de versão.
 
-## Persistência e processamento
+## Validação de imagens e processamento
 
-**Falhas na gravação de arquivos ou registros:** podem gerar inconsistências entre o sistema de arquivos e o PostgreSQL. Serão implementados tratamentos de exceções e mecanismos para coordenar as operações de persistência. A exclusão em cascata do banco remove apenas os registros das conversões; a remoção dos arquivos correspondentes em `storage/` deverá ser feita pela API.
+A validação não depende apenas da extensão informada pelo navegador. O backend verifica o conteúdo real dos arquivos, aceita JPEG, PNG e WebP, rejeita arquivos inválidos ou animados e aplica limites de tamanho e quantidade de pixels. As dimensões finais também são limitadas a 8000 pixels por lado e 16 megapixels. Essas restrições reduzem o risco de arquivos malformados ou excessivamente grandes consumirem recursos de maneira inesperada.
 
-**Perda de arquivos:** falhas de armazenamento ou exclusões acidentais podem comprometer imagens e resultados. Serão implementados tratamentos de erro para essas operações.
+O processamento utiliza arquivos temporários, removidos ao final da operação. Também limitamos a quantidade de processamentos simultâneos por processo da API. Quando o limite é atingido, novas solicitações recebem `503` e podem ser tentadas novamente.
 
-**Indisponibilidade do banco e dados inválidos:** uma conexão que não responde poderia deixar requisições presas, e uma falha de validação na API não deve resultar em registros incoerentes. A conexão com o banco tem limite de 5 segundos, e falhas de conexão viram respostas 503 em todas as rotas, o que foi verificado manualmente. Restrições `CHECK`, `UNIQUE` e chaves estrangeiras no PostgreSQL rejeitam valores inválidos, como uma qualidade fora do intervalo de 1 a 100. As validações na API virão com as rotas de escrita.
+## Limitação de requisições
 
-## Desenvolvimento e integração
+Implementamos um limitador de requisições em memória para reduzir tentativas excessivas de autenticação, uploads e conversões. Os limites atuais são aplicados por janela de tempo e identificador.
 
-**Diferenças entre ambientes de desenvolvimento:** configurações e dependências distintas entre os computadores dos desenvolvedores podem provocar falhas de execução. A configuração inicial do Docker Compose e o arquivo compartilhado de dependências já foram estabelecidos para facilitar a padronização dos ambientes. As migrações do banco de dados também serão versionadas com Alembic; até lá, o esquema é criado por scripts SQL, e alterações dependem de aplicá-los manualmente. O arquivo `requirements.txt` ainda não fixa as versões das dependências, o que pode gerar diferenças entre máquinas ao longo do tempo. O banco de desenvolvimento no Supabase é compartilhado entre os integrantes, e o Docker local segue disponível para experimentos.
+Como o estado do limitador permanece na memória do processo, ele é reiniciado quando a aplicação reinicia e não é compartilhado entre diferentes instâncias da API. Em uma implantação com múltiplas instâncias, seria necessário utilizar um mecanismo centralizado para manter os limites consistentes.
 
-**Integração e testes ainda incompletos:** o cliente PHP ainda não consome a API, então a integração ponta a ponta não foi exercitada, e os testes realizados até aqui são manuais, o que não protege contra regressões. A automação com pytest e os testes das operações POST, PUT e DELETE fazem parte da próxima etapa.
+## Integridade entre banco de dados e Storage
+
+O PostgreSQL aplica restrições de unicidade, formato, valores positivos, intervalos e chaves estrangeiras. Essas regras complementam a validação dos schemas Pydantic e ajudam a impedir que dados fora dos critérios definidos sejam persistidos no banco.
+
+O PostgreSQL e o Supabase Storage são serviços distintos. Portanto, operações que modificam ambos não fazem parte de uma única transação distribuída. Nos processos de upload e conversão, o objeto remoto é removido caso a gravação do registro no banco falhe. Nas exclusões, utilizamos cópias temporárias dos objetos antes da remoção e tentamos restaurá-los caso ocorra uma falha no banco ou no Storage. Essas medidas compensatórias reduzem a possibilidade de inconsistências, mas uma falha simultânea durante a recuperação ainda pode exigir verificação manual dos registros e arquivos.
+
+A API limita o tempo de conexão com o PostgreSQL a cinco segundos e converte falhas de conexão em respostas `503`. A rota `/api/v1/health` executa uma consulta simples ao banco para identificar indisponibilidades. Essa verificação não contempla, por si só, todos os recursos do Supabase Storage.
+
+## Ambiente e manutenção
+
+Mantemos scripts SQL versionados para criação e inserção de dados no esquema. As alterações ainda precisam ser aplicadas de maneira controlada em cada ambiente. Embora Alembic esteja entre as dependências do projeto, a adoção de migrações automatizadas ainda não foi concluída. Além disso, nem todas as versões das dependências estão fixadas no `requirements.txt`, o que pode gerar diferenças entre ambientes ao longo do tempo.
+
+Desenvolvemos testes automatizados para o processamento de imagens, os parâmetros de conversão, o cálculo de PSNR, a autenticação, o controle de requisições, o armazenamento e o fluxo de operações autenticadas. Mesmo com essa cobertura, testes manuais de integração continuam importantes após alterações no cliente, na API ou na configuração do Supabase.
+
+A disponibilidade e a recuperação dos dados também dependem das configurações e dos recursos oferecidos pelo Supabase. O projeto não implementa uma rotina própria de backup, retenção ou restauração de arquivos. Portanto, essas capacidades não devem ser consideradas garantidas pela aplicação.

@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS conversions (
     target_width      INTEGER      CHECK (target_width > 0),
     target_height     INTEGER      CHECK (target_height > 0),
     resize_mode       VARCHAR(20)  CHECK (resize_mode IN ('contain', 'cover', 'stretch')),
+    params            JSONB,
     output_size_bytes BIGINT       NOT NULL CHECK (output_size_bytes > 0),
     created_at        TIMESTAMPTZ  NOT NULL DEFAULT now()
 );

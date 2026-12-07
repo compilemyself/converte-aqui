@@ -1,239 +1,160 @@
 # ConverteAqui
 
-Aplicação web para conversão, compressão e redimensionamento de imagens, com contas de usuário e histórico individual. O projeto atende ao tema **Construção e Avaliação de uma Arquitetura de Sistemas Integrada via Serviços REST**.
+O ConverteAqui é uma aplicação web para converter, comprimir e redimensionar imagens. Desenvolvemos o sistema para que o usuário possa enviar uma imagem, ajustar o resultado, comparar uma prévia com o arquivo original e manter suas conversões organizadas em um histórico vinculado à própria conta.
 
-> **Estado atual (entrega parcial):** a API FastAPI está integrada ao PostgreSQL e possui as rotas `/`, `/api/v1/health` (que verifica o banco) e a consulta de imagens (`GET /api/v1/images` e `GET /api/v1/images/{image_id}`). O banco de desenvolvimento compartilhado fica no Supabase, e o Docker Compose permanece como alternativa local. O cliente PHP apresenta a página inicial, mas ainda não consome a API. Autenticação, envio de arquivos, processamento de imagens e histórico ainda serão implementados.
+A versão atual inclui cadastro e autenticação, envio de imagens, processamento no backend, armazenamento no Supabase e histórico com downloads e exclusões. Trabalhamos com os formatos JPEG, PNG e WebP e oferecemos dois modos de controle de qualidade: ajuste manual e ajuste orientado pela métrica PSNR.
 
-## 1. Funcionalidades previstas
+O projeto atende ao tema **Construção e Avaliação de uma Arquitetura de Sistemas Integrada via Serviços REST** do Projeto Integrador IV-B da **Universidade Católica de Pelotas** (UCPel).
 
-- Cadastro e autenticação de usuários.
-- Envio de imagens.
-- Compressão para redução do tamanho dos arquivos.
-- Conversão entre JPEG, PNG e WebP.
-- Redimensionamento com preservação ou alteração das proporções.
-- Histórico individual de imagens e conversões.
-- Visualização de metadados e download dos resultados.
+## Funcionalidades
 
-Os arquivos originais e convertidos serão armazenados no sistema de arquivos do servidor. O PostgreSQL armazenará os metadados, parâmetros, caminhos e relacionamentos entre os registros.
+- Cadastro de contas e autenticação de usuários por meio de tokens JWT.
+- Envio de imagens nos formatos JPEG, PNG e WebP, com validação do conteúdo antes do armazenamento.
+- Conversão entre os formatos aceitos, incluindo suporte ao WebP sem perdas.
+- Ajuste manual de qualidade ou seleção automática com base em uma meta de PSNR.
+- Redimensionamento com preservação da proporção, dimensões personalizadas ou proporções predefinidas.
+- Histórico individual de imagens originais e convertidas, com opções para visualizar, baixar e excluir arquivos.
 
-Nesta etapa já estão implementados o esquema relacional, os modelos de dados, a verificação de saúde da API e do banco, e a consulta de imagens em JSON. As demais funcionalidades acima seguem como planejamento.
+A prévia apresentada durante o ajuste dos parâmetros é gerada diretamente no navegador. Ela permite visualizar o enquadramento e estimar o tamanho do arquivo resultante, mas não substitui o processamento definitivo. A conversão efetiva é realizada pela API com Pillow, e as informações apresentadas após o processamento correspondem ao arquivo realmente produzido.
 
-## 2. Arquitetura proposta
+## Como a aplicação funciona
 
-A aplicação será organizada em três camadas, utilizando o padrão arquitetural MVC (Model–View–Controller) como referência para a separação de responsabilidades.
+Organizamos o projeto em duas partes principais: o cliente web e a API REST. O cliente foi desenvolvido em PHP, HTML, CSS e JavaScript. Ele apresenta a interface, mantém a sessão do usuário e envia as operações à API. No modo padrão, as chamadas passam por `frontend/public/api.php`, um proxy PHP restrito às rotas da aplicação. Assim, o navegador conversa com a mesma origem do cliente, enquanto o PHP encaminha as requisições à API por HTTP.
 
-1. **View (Apresentação):** cliente web desenvolvido em PHP, HTML, CSS e JavaScript, responsável pela interface e interação com o usuário. O PHP consome a API por HTTP e não acessa diretamente o PostgreSQL.
-2. **Controller (Controle):** endpoints da API REST desenvolvida com FastAPI, responsáveis por receber requisições, validar parâmetros, controlar o fluxo das operações e encaminhar solicitações aos serviços correspondentes.
-3. **Model (Modelo):** componentes responsáveis pela representação dos dados, acesso ao PostgreSQL e execução das regras de negócio. Inclui os serviços de processamento de imagens com Pillow, ainda não implementados.
+A API foi desenvolvida em Python com FastAPI. Ela recebe e valida as requisições, verifica a identidade e a propriedade dos recursos, coordena o processamento e registra os metadados no PostgreSQL. Utilizamos SQLAlchemy para o acesso relacional e Pillow para ler, converter, comprimir e redimensionar as imagens.
 
-A persistência será realizada no PostgreSQL, enquanto os arquivos originais e convertidos serão armazenados separadamente na pasta `storage/`.
+Separamos os dados dos arquivos: o PostgreSQL armazena contas, metadados, parâmetros e relacionamentos; os arquivos binários ficam no bucket privado `converte-aqui`, no Supabase Storage. Quando uma conversão é solicitada, a API recupera o original do bucket, trabalha com arquivos temporários, produz o resultado com Pillow, envia a nova versão ao Storage e registra a conversão no banco. O navegador recebe os metadados em JSON e solicita os arquivos para download por rotas autenticadas da API.
 
-```mermaid
-flowchart TD
-    A[Usuário] --> B[View - Cliente PHP]
-    B <-->|HTTP / JSON| C[Controller - FastAPI]
-    C --> D[Model - Modelos e serviços]
-    D --> E[PostgreSQL]
-    D --> F[Armazenamento de imagens]
-    D --> G[Processamento com Pillow]
-    G --> F
-```
+## Arquitetura e relação com o trabalho acadêmico
 
-Detalhes em `docs/arquitetura.md`.
+Desenvolvemos o ConverteAqui no Projeto Integrador IV-B da Universidade Católica de Pelotas (UCPel), relacionado ao tema **“Construção e Avaliação de uma Arquitetura de Sistemas Integrada via Serviços REST”**. Escolhemos uma aplicação de uso cotidiano para colocar em prática a comunicação entre componentes independentes, a exposição de recursos por uma API REST e a persistência em um banco de dados relacional.
 
-## 3. Relação com o plano de execução
+Utilizamos o modelo MVC (Model–View–Controller) como referência para separar as responsabilidades, dentro de uma arquitetura organizada em camadas. A View corresponde ao cliente web; o Controller está representado pelas rotas da API FastAPI; e o Model reúne os modelos de dados, o acesso ao banco e as regras de negócio. Os serviços de processamento e armazenamento complementam essa divisão.
 
-| Exigência | Aplicação no projeto |
-|---|---|
-| Arquitetura e padrões | Arquitetura em camadas e aplicação do padrão MVC |
-| Sistema que exponha dados via REST | API FastAPI com recursos de usuários, imagens e conversões (consulta de imagens e `health` implementadas) |
-| XML ou JSON | JSON como formato principal de comunicação |
-| Cliente web JSP ou PHP | Cliente PHP complementado por HTML, CSS e JavaScript (página inicial; consumo da API pendente) |
-| Métodos GET, POST, PUT e DELETE | Operações de consulta, criação, atualização e exclusão de recursos (`GET` implementado) |
-| Banco relacional | PostgreSQL para usuários, imagens e conversões (integrado à API) |
-| Testes HTTP | Postman e documentação interativa do FastAPI em `/docs` (testes manuais realizados nesta etapa) |
+A solução utiliza HTTP para a comunicação entre cliente e API e JSON como formato de troca de dados. Também contempla operações GET, POST, PUT e DELETE, além de um banco PostgreSQL. Dessa forma, o projeto relaciona os requisitos acadêmicos a um fluxo funcional, em vez de limitar a implementação à exposição isolada de endpoints.
 
-## 4. Estrutura do repositório
+## Tecnologias
 
-```text
-converte-aqui/
-├── backend/
-│   ├── app/
-│   │   ├── api/v1/endpoints/   # Rotas REST por recurso
-│   │   ├── core/               # Configurações (leitura do .env)
-│   │   ├── db/                 # Conexão e sessões do PostgreSQL
-│   │   ├── models/             # Modelos das entidades (User, Image, Conversion)
-│   │   ├── schemas/            # Validação e representação dos dados
-│   │   ├── services/           # Regras e processamento de imagens (previsto)
-│   │   └── main.py             # Criação da aplicação FastAPI
-│   ├── sql/                    # Scripts de criação das tabelas e dados de teste
-│   ├── alembic/versions/       # Migrações do banco (previsto)
-│   ├── tests/                  # Testes automatizados (previsto)
-│   └── requirements.txt        # Dependências Python
-├── frontend/
-│   └── public/                 # Raiz pública do cliente PHP e assets
-├── storage/
-│   ├── originals/              # Imagens originais
-│   └── converted/              # Arquivos convertidos
-├── docs/                       # Documentação técnica
-├── .env.example                # Modelo das variáveis locais
-├── .gitignore                  # Arquivos ignorados pelo Git
-├── docker-compose.yml          # PostgreSQL local
-└── README.md                   # Visão geral e instruções
-```
+- **Cliente web:** PHP, HTML, CSS e JavaScript.
+- **API REST:** Python, FastAPI e Uvicorn.
+- **Dados e validação:** PostgreSQL, SQLAlchemy e Pydantic.
+- **Processamento:** Pillow e NumPy, incluindo o cálculo de PSNR.
+- **Arquivos:** Supabase Storage.
+- **Ambiente local:** Docker Compose para disponibilizar um PostgreSQL local.
+- **Testes:** pytest e httpx.
 
-### Entidades
+## Banco de dados e armazenamento
 
-- `users`: conta, e-mail único, hash da senha e data de criação.
-- `images`: proprietário, nome, formato, dimensões, tamanho e caminho do original.
-- `conversions`: imagem de origem, formato, qualidade e parâmetros, dimensões finais, caminho, tamanho e data.
+Utilizamos o PostgreSQL gerenciado pelo Supabase como banco compartilhado do projeto. A API conecta-se pelo Session Pooler, na porta 5432, com SSL obrigatório (`sslmode=require`). Para desenvolvimento isolado, também disponibilizamos um PostgreSQL local por Docker Compose.
 
-Um usuário pode possuir várias imagens, e cada imagem pode possuir várias conversões (relações 1:N, implementadas por chaves estrangeiras com exclusão em cascata). Quando a autenticação for implementada, as operações deverão verificar a propriedade do recurso pelo usuário autenticado. Mais detalhes em `docs/database.md`.
+O bucket `converte-aqui` é privado. O banco guarda apenas o caminho e os metadados dos arquivos, não os próprios bytes das imagens. Relacionamos as entidades da seguinte forma: um usuário pode ter várias imagens, e cada imagem pode ter várias conversões. As chaves estrangeiras e as restrições do banco ajudam a preservar essa integridade. A descrição completa está em [`docs/database.md`](docs/database.md).
 
-## 5. Tecnologias
+# ConverteAqui
 
-| Parte | Tecnologia |
-|---|---|
-| Cliente web | PHP, HTML, CSS e JavaScript |
-| API REST | Python e FastAPI |
-| Servidor ASGI | Uvicorn |
-| Banco de dados | PostgreSQL (17 no Supabase; 18 no Docker Compose) |
-| ORM | SQLAlchemy (driver `psycopg`) |
-| Validação e formato das respostas | Pydantic |
-| Migrações | Alembic (previsto; hoje o esquema é criado por scripts SQL) |
-| Processamento de imagens | Pillow (previsto) |
-| Ambiente local | Docker Compose |
-| Testes HTTP | Postman e `/docs` (testes manuais) |
-| Testes automatizados | pytest e httpx (previsto) |
-| Versionamento | Git e GitHub |
+O ConverteAqui é uma aplicação web para converter, comprimir e redimensionar imagens. Desenvolvemos o sistema para que o usuário possa enviar uma imagem, ajustar o resultado, comparar uma prévia com o arquivo original e manter suas conversões organizadas em um histórico vinculado à própria conta.
 
-## 6. Preparação do ambiente
+A versão atual inclui cadastro e autenticação, envio de imagens, processamento no backend, armazenamento no Supabase e histórico com downloads e exclusões. Trabalhamos com os formatos JPEG, PNG e WebP e oferecemos dois modos de controle de qualidade: ajuste manual e ajuste orientado pela métrica PSNR.
 
-### Pré-requisitos
+O projeto atende ao tema **Construção e Avaliação de uma Arquitetura de Sistemas Integrada via Serviços REST**.
 
-Git, Docker com Compose, Python 3.12 (ou compatível com as dependências) e PHP com a extensão cURL habilitada. Postman é recomendado para os testes HTTP.
+## Funcionalidades
 
-### 6.1. Clonar o repositório
+- Cadastro de contas e autenticação de usuários por meio de tokens JWT.
+- Envio de imagens nos formatos JPEG, PNG e WebP, com validação do conteúdo antes do armazenamento.
+- Conversão entre os formatos aceitos, incluindo suporte ao WebP sem perdas.
+- Ajuste manual de qualidade ou seleção automática com base em uma meta de PSNR.
+- Redimensionamento com preservação da proporção, dimensões personalizadas ou proporções predefinidas.
+- Histórico individual de imagens originais e convertidas, com opções para visualizar, baixar e excluir arquivos.
 
-```bash
-git clone https://github.com/compilemyself/converte-aqui.git
-cd converte-aqui
-```
+A prévia apresentada durante o ajuste dos parâmetros é gerada diretamente no navegador. Ela permite visualizar o enquadramento e estimar o tamanho do arquivo resultante, mas não substitui o processamento definitivo. A conversão efetiva é realizada pela API com Pillow, e as informações apresentadas após o processamento correspondem ao arquivo realmente produzido.
 
-### 6.2. Criar `.env` local
+## Como a aplicação funciona
 
-Windows PowerShell:
+Organizamos o projeto em duas partes principais: o cliente web e a API REST. O cliente foi desenvolvido em PHP, HTML, CSS e JavaScript. Ele apresenta a interface, mantém a sessão do usuário e envia as operações à API. No modo padrão, as chamadas passam por `frontend/public/api.php`, um proxy PHP restrito às rotas da aplicação. Assim, o navegador conversa com a mesma origem do cliente, enquanto o PHP encaminha as requisições à API por HTTP.
+
+A API foi desenvolvida em Python com FastAPI. Ela recebe e valida as requisições, verifica a identidade e a propriedade dos recursos, coordena o processamento e registra os metadados no PostgreSQL. Utilizamos SQLAlchemy para o acesso relacional e Pillow para ler, converter, comprimir e redimensionar as imagens.
+
+Separamos os dados dos arquivos: o PostgreSQL armazena contas, metadados, parâmetros e relacionamentos; os arquivos binários ficam no bucket privado `converte-aqui`, no Supabase Storage. Quando uma conversão é solicitada, a API recupera o original do bucket, trabalha com arquivos temporários, produz o resultado com Pillow, envia a nova versão ao Storage e registra a conversão no banco. O navegador recebe os metadados em JSON e solicita os arquivos para download por rotas autenticadas da API.
+
+## Arquitetura e relação com o trabalho acadêmico
+
+Desenvolvemos o ConverteAqui no Projeto Integrador IV-B da Universidade Católica de Pelotas (UCPel), relacionado ao tema **“Construção e Avaliação de uma Arquitetura de Sistemas Integrada via Serviços REST”**. Escolhemos uma aplicação de uso cotidiano para colocar em prática a comunicação entre componentes independentes, a exposição de recursos por uma API REST e a persistência em um banco de dados relacional.
+
+Utilizamos o modelo MVC (Model–View–Controller) como referência para separar as responsabilidades, dentro de uma arquitetura organizada em camadas. A View corresponde ao cliente web; o Controller está representado pelas rotas da API FastAPI; e o Model reúne os modelos de dados, o acesso ao banco e as regras de negócio. Os serviços de processamento e armazenamento complementam essa divisão.
+
+A solução utiliza HTTP para a comunicação entre cliente e API e JSON como formato de troca de dados. Também contempla operações GET, POST, PUT e DELETE, além de um banco PostgreSQL. Dessa forma, o projeto relaciona os requisitos acadêmicos a um fluxo funcional, em vez de limitar a implementação à exposição isolada de endpoints.
+
+## Tecnologias
+
+- **Cliente web:** PHP, HTML, CSS e JavaScript.
+- **API REST:** Python, FastAPI e Uvicorn.
+- **Dados e validação:** PostgreSQL, SQLAlchemy e Pydantic.
+- **Processamento:** Pillow e NumPy, incluindo o cálculo de PSNR.
+- **Arquivos:** Supabase Storage.
+- **Ambiente local:** Docker Compose para disponibilizar um PostgreSQL local.
+- **Testes:** pytest e httpx.
+
+## Banco de dados e armazenamento
+
+Utilizamos o PostgreSQL gerenciado pelo Supabase como banco compartilhado do projeto. A API conecta-se pelo Session Pooler, na porta 5432, com SSL obrigatório (`sslmode=require`). Para desenvolvimento isolado, também disponibilizamos um PostgreSQL local por Docker Compose.
+
+O bucket `converte-aqui` é privado. O banco guarda apenas o caminho e os metadados dos arquivos, não os próprios bytes das imagens. Relacionamos as entidades da seguinte forma: um usuário pode ter várias imagens, e cada imagem pode ter várias conversões. As chaves estrangeiras e as restrições do banco ajudam a preservar essa integridade. A descrição completa está em [`docs/database.md`](docs/database.md).
+
+## Guia para execução local
+
+Para executar a aplicação localmente, são necessários Git, Python 3.12 ou compatível com as dependências, PHP 8.1+ com a extensão cURL e Docker Desktop (ou Docker Engine com Docker Compose). As instruções abaixo consideram o Windows PowerShell; em Linux e macOS, os comandos são equivalentes, com as adaptações necessárias.
+
+Clone o repositório e crie o arquivo de ambiente:
 
 ```powershell
+git clone https://github.com/compilemyself/converte-aqui.git
+cd converte-aqui
 Copy-Item .env.example .env
 ```
 
-Linux/macOS:
+No arquivo `.env`, configure `DATABASE_URL`, `SECRET_KEY`, `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY`. Para utilizar o PostgreSQL local, inicie o serviço definido no Docker Compose:
 
-```bash
-cp .env.example .env
-```
-
-Personalize as variáveis necessárias em `.env`; a principal é `DATABASE_URL`, lida pela API ao iniciar (sem ela, a aplicação não sobe). Esse arquivo já está protegido contra inclusão no Git por meio do `.gitignore` e não deve ser enviado ao GitHub.
-
-### 6.3. Iniciar PostgreSQL
-
-```bash
+```powershell
 docker compose up -d db
-docker compose ps
 ```
 
-A porta padrão é `5432`. Se estiver ocupada, altere `POSTGRES_PORT` no `.env` e ajuste a porta correspondente na configuração de conexão do backend.
+Nesse caso, configure `DATABASE_URL` com a string de conexão correspondente ao banco local, conforme as definições do `docker-compose.yml`. Para utilizar o banco compartilhado, substitua apenas essa variável pela string do **Session Pooler** disponibilizada no painel do Supabase, mantendo `sslmode=require`. As demais configurações permanecem iguais.
 
-**Alternativa: banco no Supabase.** Em vez do Docker, o projeto pode usar o PostgreSQL gerenciado do Supabase, que é o ambiente de desenvolvimento compartilhado do grupo. Nesse caso, não é necessário executar `docker compose`: basta preencher `DATABASE_URL` no `.env` com a URL do *Session pooler* (ver comentário no `.env.example`), que o Supabase recomenda para redes limitadas a IPv4.
-
-O volume `postgres_data` preserva os dados do banco entre reinicializações dos containers. Evite executar `docker compose down -v`, pois a opção `-v` remove os volumes e apaga os dados locais.
-
-**Criar as tabelas.** Em qualquer um dos bancos, as tabelas são criadas com os scripts de `backend/sql/`: `001_criar_tabelas.sql` cria o esquema e `002_dados_teste.sql` insere dados fictícios usados na verificação da integração.
-
-No Docker (Linux/macOS):
-
-```bash
-docker compose exec -T db psql -U imgcvsr -d img_conversor < backend/sql/001_criar_tabelas.sql
-docker compose exec -T db psql -U imgcvsr -d img_conversor < backend/sql/002_dados_teste.sql
-```
-
-No Docker (Windows PowerShell):
+Gere uma chave para os tokens com:
 
 ```powershell
-Get-Content backend/sql/001_criar_tabelas.sql | docker compose exec -T db psql -U imgcvsr -d img_conversor
-Get-Content backend/sql/002_dados_teste.sql | docker compose exec -T db psql -U imgcvsr -d img_conversor
+py -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Se `POSTGRES_USER` ou `POSTGRES_DB` forem alterados no `.env`, use os novos valores nos comandos. No Supabase, cole o conteúdo de cada script no SQL Editor do painel. Em seguida, ative a segurança em nível de linha (RLS) nas três tabelas, sem criar políticas:
+Copie o resultado para `SECRET_KEY`. Mantenha o arquivo `.env` privado: ele já está incluído no `.gitignore` e não deve ser enviado ao repositório. A variável `SUPABASE_STORAGE_BUCKET` deve permanecer como `converte-aqui`.
 
-```sql
-ALTER TABLE users       ENABLE ROW LEVEL SECURITY;
-ALTER TABLE images      ENABLE ROW LEVEL SECURITY;
-ALTER TABLE conversions ENABLE ROW LEVEL SECURITY;
-```
-
-### 6.4. Criar ambiente Python
-
-Na pasta `backend/`:
-
-Windows PowerShell:
+Com o banco disponível e as variáveis de ambiente configuradas, prepare e inicie a API:
 
 ```powershell
+cd backend
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-```
-
-Linux/macOS:
-
-```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-```
-
-### 6.5. Executar API
-
-Ainda em `backend/`:
-
-```bash
+python -m pytest -q
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-- `http://127.0.0.1:8000/` — informações básicas da API.
-- `http://127.0.0.1:8000/api/v1/health` — disponibilidade da API e do banco.
-- `http://127.0.0.1:8000/api/v1/images` — imagens cadastradas.
-- `http://127.0.0.1:8000/docs` — documentação interativa.
-- `http://127.0.0.1:8000/redoc` — documentação ReDoc.
+Em outro terminal, na raiz do repositório, inicie o cliente PHP:
 
-**Nota:** `/api/v1/health` confirma que a API está respondendo e que o PostgreSQL está acessível. Se o banco estiver fora do ar, a rota responde 503. Exemplos de resposta e os testes realizados estão em `docs/endpoints.md`.
-
-### 6.6. Executar cliente PHP
-
-Na raiz do repositório, em outro terminal:
-
-```bash
+```powershell
 php -d upload_max_filesize=11M -d post_max_size=12M -S 127.0.0.1:8080 -t frontend/public
 ```
 
-Acesse `http://127.0.0.1:8080/`. O cliente oferece cadastro e login, envio por botão ou arrastar e soltar, ajustes de formato, compressão e dimensões com prévia, comparação com o original, histórico e downloads. As chamadas passam por `frontend/public/api.php`, um proxy restrito às rotas da API, porque a API não habilita CORS. A API precisa estar em execução com `SECRET_KEY` configurada (mínimo de 32 caracteres). Detalhes, variáveis opcionais e roteiro de teste em `docs/frontend.md`.
+Acesse `http://127.0.0.1:8080/`. Por padrão, o cliente utiliza o proxy PHP, que encaminha as chamadas para `http://127.0.0.1:8000`. A API também disponibiliza `http://127.0.0.1:8000/api/v1/health` para verificar a conexão com o PostgreSQL.
 
-## 7. Colaboração com Git
+O passo a passo de configuração do banco, execução e testes está em [`docs/guia-execucao-e-testes.md`](docs/guia-execucao-e-testes.md). A configuração do cliente está detalhada em [`docs/frontend.md`](docs/frontend.md).
 
-1. Atualizar a branch `main` antes de iniciar uma tarefa.
-2. Criar uma branch específica, como `feature/database-setup` ou `feature/api-health`.
-3. Desenvolver e testar localmente.
-4. Enviar a branch e abrir um Pull Request.
-5. Solicitar a revisão de outro integrante antes de integrar as alterações à `main`.
+## Documentação
 
-O desenvolvimento deve ocorrer em branches separadas, evitando alterações diretamente na `main`. Não devem ser versionados o `.env`, ambientes virtuais, imagens enviadas pelos usuários ou dados locais do PostgreSQL.
-
-## 8. Documentação complementar
-
-- `docs/arquitetura.md`: arquitetura, camadas, comunicação entre componentes e requisitos.
-- `docs/database.md`: entidades, relacionamentos e estado da implementação do banco.
-- `docs/endpoints.md`: contrato, exemplos de resposta e testes da API.
-- `docs/riscos.md`: riscos identificados e medidas de tratamento.
-- `docs/frontend.md`: estrutura, execução, fluxo e testes do cliente web.
-- `docs/guia-execucao-e-testes.md`: passo a passo no Windows para executar o sistema completo e testá-lo pela interface.
+- [`docs/arquitetura.md`](docs/arquitetura.md): componentes, responsabilidades e fluxo de processamento.
+- [`docs/database.md`](docs/database.md): tabelas, relacionamentos, restrições e armazenamento.
+- [`docs/endpoints.md`](docs/endpoints.md): rotas, autenticação, parâmetros e respostas da API.
+- [`docs/frontend.md`](docs/frontend.md): funcionamento do cliente web e comunicação com a API.
+- [`docs/guia-execucao-e-testes.md`](docs/guia-execucao-e-testes.md): preparação do ambiente e roteiro de testes.
+- [`docs/riscos.md`](docs/riscos.md): medidas implementadas e pontos que exigem atenção.
+- [`docs/postman/converte-aqui.postman_collection.json`](https://github.com/compilemyself/converte-aqui/blob/main/docs/postman/converte-aqui.postman_collection.json): coleção de requisições para testar a API no Postman.

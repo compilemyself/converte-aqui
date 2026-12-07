@@ -1,129 +1,117 @@
-# Contrato da API REST
+# API REST
 
-Prefixo: `/api/v1`. JSON é o formato principal; o envio de arquivos usará `multipart/form-data`. Com a API em execução, a documentação interativa fica em `/docs` (Swagger UI) e `/redoc`.
+A API do ConverteAqui foi desenvolvida com FastAPI. Seu prefixo de recursos é `/api/v1`, e JSON é o formato principal de comunicação. O envio de arquivos utiliza `multipart/form-data`.
 
-## Rotas existentes
+Durante o desenvolvimento, a documentação interativa fica disponível em `/docs` (Swagger UI) e `/redoc` (ReDoc). Quando `ENVIRONMENT=production`, essas páginas e o endpoint OpenAPI são desabilitados.
 
-| Método | Rota | Estado |
-|---|---|---|
-| GET | `/` | Implementada: informações básicas da API |
-| GET | `/api/v1/health` | Implementada: verifica se a API responde e se o PostgreSQL está acessível |
-| GET | `/api/v1/images` | Implementada: lista as imagens cadastradas (ainda sem autenticação) |
-| GET | `/api/v1/images/{image_id}` | Implementada: consulta uma imagem; retorna 404 se não existir |
+## Autenticação
 
-### Exemplos de resposta
+As rotas protegidas recebem o token JWT no cabeçalho `Authorization`, no formato `Bearer <token>`. Cadastro e login retornam `access_token` e `token_type`. O token tem validade definida por `ACCESS_TOKEN_EXPIRE_MINUTES` (60 minutos por padrão).
 
-`GET /api/v1/health` com a API conectada ao banco (`200`):
+- `POST /api/v1/auth/register`: cria uma conta e retorna um token. O corpo recebe `name`, `email` e `password`; a senha deve ter entre 8 e 128 caracteres.
+- `POST /api/v1/auth/login`: valida e-mail e senha e retorna um token.
+- `GET /api/v1/auth/me`: retorna os dados da conta associada ao token.
 
-```json
-{
-  "status": "ok",
-  "service": "converteaqui-api",
-  "database": "ok"
-}
-```
+A API armazena somente o hash Argon2 da senha. Os e-mails são normalizados e não podem se repetir; uma tentativa de cadastro com endereço já utilizado responde `409`.
 
-`GET /api/v1/health` com o banco indisponível (`503`):
+## Imagens
 
-```json
-{
-  "status": "erro",
-  "service": "converteaqui-api",
-  "database": "indisponivel"
-}
-```
+- `POST /api/v1/images`: envia um arquivo no campo `file` usando `multipart/form-data`. A API valida o conteúdo real, aceita JPEG, PNG e WebP, rejeita imagens animadas e aplica os limites de tamanho e dimensões. O registro é associado ao usuário autenticado.
+- `GET /api/v1/images`: lista os originais da conta autenticada.
+- `GET /api/v1/images/{image_id}`: retorna os metadados de uma imagem e as conversões associadas.
+- `PUT /api/v1/images/{image_id}`: renomeia o registro. O corpo recebe `name`.
+- `DELETE /api/v1/images/{image_id}`: exclui o original, suas conversões e os objetos correspondentes no bucket.
+- `GET /api/v1/images/{image_id}/download`: recupera o arquivo original para download.
 
-`GET /api/v1/images/1` (`200`):
+As respostas de imagem apresentam nome, formato, tipo MIME, tamanho, dimensões, data de envio e URL autenticada de download. O campo `storage_path` não é retornado, pois representa um detalhe interno de armazenamento.
 
-```json
-{
-  "id": 1,
-  "user_id": 1,
-  "original_filename": "paisagem.jpg",
-  "format": "jpeg",
-  "mime_type": "image/jpeg",
-  "size_bytes": 2457600,
-  "width": 4000,
-  "height": 3000,
-  "uploaded_at": "2026-11-13T03:15:19.793955Z"
-}
-```
+## Conversões e histórico
 
-O campo `storage_path` existe no banco, mas não é devolvido pela API, para não expor a estrutura interna de diretórios do servidor. `uploaded_at` segue o formato ISO 8601.
+- `POST /api/v1/images/{image_id}/conversions`: processa uma imagem existente com os parâmetros enviados em JSON e registra uma nova conversão.
+- `GET /api/v1/conversions`: lista as conversões pertencentes à conta autenticada.
+- `GET /api/v1/conversions/{conversion_id}`: consulta os dados de uma conversão.
+- `DELETE /api/v1/conversions/{conversion_id}`: exclui uma versão convertida, mantendo o original.
+- `GET /api/v1/conversions/{conversion_id}/download`: recupera o arquivo convertido.
 
-`GET /api/v1/images/99`, imagem inexistente (`404`):
+## Parâmetros de processamento
 
-```json
-{
-  "detail": "Imagem não encontrada"
-}
-```
-
-Nas demais rotas que dependem do banco, uma falha de conexão é convertida em `503` com `{"detail": "Banco de dados indisponível"}`. A conexão tem limite de 5 segundos.
-
-## Rotas planejadas
-
-### Autenticação e conta
-| Método | Rota | Finalidade |
-|---|---|---|
-| POST | `/api/v1/auth/register` | Criar conta |
-| POST | `/api/v1/auth/login` | Autenticar e obter credencial de acesso |
-| GET | `/api/v1/users/me` | Consultar conta autenticada |
-| PUT | `/api/v1/users/me` | Atualizar dados da conta |
-
-### Imagens
-
-| Método | Rota | Finalidade |
-|---|---|---|
-| POST | `/api/v1/images` | Enviar e cadastrar imagem (`multipart/form-data`) |
-| GET | `/api/v1/images` | Listar imagens da conta autenticada (hoje lista todas, sem autenticação) |
-| GET | `/api/v1/images/{image_id}` | Consultar imagem |
-| PUT | `/api/v1/images/{image_id}` | Atualizar metadados editáveis |
-| DELETE | `/api/v1/images/{image_id}` | Excluir imagem e conversões associadas |
-
-### Conversões e histórico
-
-| Método | Rota | Finalidade |
-|---|---|---|
-| POST | `/api/v1/images/{image_id}/conversions` | Criar conversão/compressão/redimensionamento |
-| GET | `/api/v1/conversions` | Listar histórico da conta autenticada |
-| GET | `/api/v1/conversions/{conversion_id}` | Consultar detalhes da conversão |
-
-## Exemplo de parâmetros de conversão
+A API recebe um objeto `ProcessingParams`. Exemplo de conversão manual para WebP com redimensionamento:
 
 ```json
 {
   "output_format": "webp",
   "quality": 75,
-  "width": 1920,
-  "height": 1080,
-  "resize_mode": "contain"
+  "quality_mode": "manual",
+  "lossless": false,
+  "aspect_ratio": "4:3",
+  "reference_dimension": "width",
+  "reference_size": 1600,
+  "allow_upscale": false
 }
 ```
 
-Os valores são uma proposta inicial e serão validados nos schemas da API:
+Também é possível informar dimensões personalizadas:
 
-| Parâmetro | Valores aceitos |
-|---|---|
-| `output_format` | `jpeg`, `png`, `webp` |
-| `quality` | 1 a 100 (conforme o formato) |
-| `width` e `height` | Inteiros positivos (gravados como `target_width` e `target_height`) |
-| `resize_mode` | `contain`, `cover`, `stretch` (ver `database.md`) |
+```json
+{
+  "output_format": "jpeg",
+  "quality": 80,
+  "quality_mode": "manual",
+  "width": 1280,
+  "height": 720,
+  "fit": "contain",
+  "allow_upscale": false
+}
+```
 
-As proporções predefinidas previstas na interface são 1:1, 4:5, 16:9 e 9:16, além de proporção personalizada, que exige validar largura, altura e razão. Formato, qualidade, dimensões e `resize_mode` também são restringidos pelo banco, como segunda barreira de validação.
+Os principais campos são:
 
-## Testes realizados
+- `output_format`: `jpeg`, `png` ou `webp`.
+- `quality`: qualidade manual de 1 a 95; o padrão é 80. Não tem efeito para PNG nem para WebP sem perdas.
+- `quality_mode`: `manual` ou `psnr`.
+- `psnr_target_db`: meta mínima de PSNR, entre 20 e 50 dB; obrigatória no modo `psnr`.
+- `lossless`: habilita WebP sem perdas. É ignorado para formatos que não oferecem essa opção.
+- `width` e `height`: dimensões personalizadas, informadas individualmente ou em conjunto, entre 1 e 8000 pixels.
+- `fit`: `contain` ou `cover`, utilizado quando largura e altura são informadas. `contain` mantém a imagem inteira dentro da área; `cover` preenche a área com recorte central.
+- `aspect_ratio`: proporção predefinida (`1:1`, `4:3`, `3:2`, `16:9`, `3:4`, `2:3` ou `9:16`).
+- `reference_dimension` e `reference_size`: definem qual lado e tamanho serão usados como referência ao aplicar uma proporção.
+- `allow_upscale`: permite ampliar imagens menores que as dimensões solicitadas. Por padrão, a ampliação não é permitida.
 
-Os testes desta etapa foram manuais, pela documentação interativa (`/docs`), com a API local conectada ao PostgreSQL no Supabase e os dados de `002_dados_teste.sql`.
+Os campos `aspect_ratio` e `width` ou `height` não podem ser combinados. Quando uma proporção é informada, o serviço aplica recorte central. Quando apenas uma dimensão personalizada é informada, a outra é calculada para manter a proporção original.
 
-| Requisição | Situação testada | Resultado esperado | Resultado obtido |
-|---|---|---|---|
-| `GET /api/v1/health` | API e banco disponíveis | `200`, `database: "ok"` | `200`, `database: "ok"` |
-| `GET /api/v1/images` | Listagem das imagens cadastradas | `200`, lista com as duas imagens de teste | `200`, `paisagem.jpg` e `logo.png` |
-| `GET /api/v1/images/1` | Imagem existente | `200`, dados da imagem | `200`, dados de `paisagem.jpg` |
-| `GET /api/v1/images/99` | Imagem inexistente | `404`, mensagem de erro | `404`, "Imagem não encontrada" |
-| `GET /api/v1/health` | Banco indisponível | `503`, `database: "indisponivel"` | `503`, `database: "indisponivel"` |
+## Controle de qualidade por PSNR
 
-Para reproduzir o último caso, basta tornar o banco inacessível para a API (por exemplo, `docker compose stop db` no ambiente local, ou uma `DATABASE_URL` que aponte para um servidor inacessível) e chamar a rota de saúde. Também é possível testar com `curl`, por exemplo `curl -i http://127.0.0.1:8000/api/v1/health`.
+Além do ajuste manual, a API oferece o modo `psnr` para JPEG e WebP com perdas. Nesse modo, o usuário define uma meta em decibéis, e a API procura automaticamente uma qualidade que alcance esse valor. O algoritmo testa diferentes níveis de qualidade e seleciona o arquivo de menor tamanho que atende à meta. Se nenhum nível disponível alcançar o alvo, utiliza a qualidade máxima suportada (95) e informa `psnr_target_met: false`.
 
-A automação com pytest (já listado nas dependências) e os testes das operações POST, PUT e DELETE fazem parte da próxima etapa.
+O PSNR também é calculado e retornado para resultados JPEG e WebP com perdas no modo manual. PNG e WebP sem perdas não utilizam esse controle.
+
+A métrica é calculada entre a imagem preparada para gravação e a imagem reconstruída a partir do arquivo codificado. Portanto, avalia a diferença introduzida pela codificação, mas não substitui uma avaliação visual.
+
+As respostas de conversão incluem, entre outros dados, o formato, a qualidade efetiva, as dimensões finais, o tamanho em bytes, a data, a URL de download e os campos de PSNR (`quality_mode`, `psnr_db`, `psnr_exact_match`, `psnr_target_db` e `psnr_target_met`). O conjunto dos parâmetros também é persistido em `conversions.params`.
+
+## Monitoramento
+
+- `GET /`: retorna informações básicas da API.
+- `GET /api/v1/health`: executa uma consulta simples ao PostgreSQL para confirmar que o banco está acessível. Retorna `200` quando a API e o banco respondem; se a conexão falha, retorna `503`.
+
+A rota de saúde verifica a disponibilidade do banco, mas não substitui os testes das operações de armazenamento e processamento.
+
+## Respostas de erro
+
+A API utiliza códigos HTTP para indicar condições que podem ser tratadas pelo cliente:
+
+- `400`: requisição malformada.
+- `401`: token ausente, inválido ou expirado, ou credenciais de login incorretas.
+- `404`: imagem ou conversão inexistente ou que não pertence ao usuário autenticado.
+- `409`: e-mail já cadastrado ou referência de armazenamento que exige tratamento específico.
+- `413`: arquivo acima do limite ou imagem acima do limite de pixels.
+- `415`: formato de imagem não aceito.
+- `422`: arquivo inválido ou parâmetros incompatíveis.
+- `429`: excesso de solicitações dentro da janela de controle.
+- `503`: banco ou armazenamento indisponível, autenticação sem configuração ou processamento temporariamente ocupado.
+
+## Testes
+
+O projeto inclui uma coleção do Postman em [`postman/converte-aqui.postman_collection.json`](https://github.com/compilemyself/converte-aqui/blob/main/docs/postman/converte-aqui.postman_collection.json), com requisições de autenticação, imagens, conversões, downloads, exclusões e monitoramento.
+
+Também foram implementados testes automatizados com pytest para validação de parâmetros, processamento, PSNR, autenticação, limitação de requisições, armazenamento e fluxo autenticado da API.
