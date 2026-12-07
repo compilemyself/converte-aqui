@@ -7,12 +7,14 @@ from jwt import InvalidTokenError
 from app.core.config import settings
 
 
+# armazenamos apenas o hash da senha; o algoritmo e seus parâmetros ficam a cargo da configuração recomendada pelo pwdlib.
 def hash_password(password: str) -> str:
     from pwdlib import PasswordHash
 
     return PasswordHash.recommended().hash(password)
 
 
+# valida a senha sem devolver detalhes internos em caso de hash inválido ou incompatível.
 def verify_password(password: str, password_hash: str) -> bool:
     from pwdlib import PasswordHash
 
@@ -22,6 +24,7 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
+# centraliza a validação da chave usada para assinar tokens, recusando configurações ausentes ou curtas demais.
 def _secret_key() -> str:
     secret = settings.secret_key
     if not secret or len(secret) < 32:
@@ -29,10 +32,12 @@ def _secret_key() -> str:
     return secret
 
 
+# permite verificar a configuração de autenticação durante a inicialização, antes de emitir ou validar tokens.
 def validate_security_configuration() -> None:
     _secret_key()
 
 
+# emite um JWT com identificador do usuário e tempos de emissão/expiração para reconhecer sessões nas rotas protegidas.
 def create_access_token(subject: str | int, expires_delta: timedelta | None = None) -> str:
     now = datetime.now(UTC)
     expires_at = now + (expires_delta or timedelta(minutes=settings.access_token_expire_minutes))
@@ -40,6 +45,7 @@ def create_access_token(subject: str | int, expires_delta: timedelta | None = No
     return jwt.encode(payload, _secret_key(), algorithm=settings.jwt_algorithm)
 
 
+# aceita somente tokens válidos para o algoritmo configurado e com os campos obrigatórios; tokens inválidos retornam ausência de payload.
 def decode_access_token(token: str) -> dict[str, Any] | None:
     try:
         return jwt.decode(

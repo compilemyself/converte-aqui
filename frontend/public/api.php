@@ -18,6 +18,7 @@ declare(strict_types=1);
  *   php -d upload_max_filesize=11M -d post_max_size=12M -S 127.0.0.1:8080 -t frontend/public
  */
 
+// esta lista é a fronteira do proxy: somente os caminhos e métodos declarados podem alcançar a API.
 const ROUTES = [
     '#^/api/v1/health$#' => ['GET'],
     '#^/api/v1/auth/(register|login)$#' => ['POST'],
@@ -37,6 +38,7 @@ header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 header('Cache-Control: no-store');
 
+// mantém as falhas do proxy no formato JSON esperado pelo cliente.
 function respond_error(int $status, string $detail): never
 {
     http_response_code($status);
@@ -45,6 +47,7 @@ function respond_error(int $status, string $detail): never
     exit;
 }
 
+// converte os sufixos usados nas diretivas do PHP para bytes, permitindo comparar limites na mesma unidade.
 function ini_bytes(string $value): int
 {
     $value = trim($value);
@@ -170,7 +173,7 @@ $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
 http_response_code($status > 0 ? $status : 502);
 foreach ($responseHeaders as $name => $value) {
     if ($name === 'content-length') {
-        continue; // o PHP calcula o tamanho do corpo repassado
+        continue; // o php calcula o tamanho do corpo repassado
     }
     header(ucwords($name, '-') . ': ' . $value);
 }

@@ -44,6 +44,7 @@ class StoredImage:
     size_bytes: int
 
 
+# concentra o acesso ao bucket privado para que os endpoints não dependam diretamente do cliente Supabase.
 class SupabaseStorage:
     def __init__(self, bucket_name: str, client=None, bucket_client=None):
         if not bucket_name or not bucket_name.strip():
@@ -55,6 +56,7 @@ class SupabaseStorage:
         self.bucket_name = bucket_name
         self._bucket = bucket_client
 
+    # validamos formato, traversal e identificador do usuário antes de qualquer operação; o caminho salvo no banco não funciona como autorização por si só.
     @staticmethod
     def _validate_path(relative_path: str, user_id: int) -> str:
         if not isinstance(relative_path, str) or not relative_path or "\\" in relative_path:
@@ -67,6 +69,7 @@ class SupabaseStorage:
             raise InvalidStoragePathError("A referência não pertence ao usuário autenticado.")
         return relative_path
 
+    # gera caminhos aleatórios e separa originais de conversões, sem usar o nome enviado pelo usuário como caminho remoto.
     @staticmethod
     def _new_path(user_id: int, category: str, extension: str) -> str:
         normalized_extension = extension.lower().lstrip(".")
@@ -76,6 +79,7 @@ class SupabaseStorage:
             raise ValueError("Extensão de armazenamento inválida.")
         return f"users/{int(user_id)}/{category}/{uuid.uuid4().hex}.{normalized_extension}"
 
+    # concentra o envio de arquivos locais e tenta limpar o objeto quando o upload reporta uma falha.
     def _upload_file(self, source: Path, relative_path: str, mime_type: str, upsert: bool = False) -> None:
         try:
             with Path(source).open("rb") as file:
@@ -92,6 +96,7 @@ class SupabaseStorage:
             logger.exception("Falha no envio de um objeto ao Supabase Storage.")
             raise StorageOperationError("Não foi possível enviar o arquivo ao armazenamento.") from exc
 
+    # é utilizado na restauração de backups, mantendo o mesmo caminho remoto e o tipo MIME correspondente.
     def _upload_bytes(self, content: bytes, relative_path: str, mime_type: str) -> None:
         try:
             self._bucket.upload(
@@ -103,6 +108,7 @@ class SupabaseStorage:
             logger.exception("Falha ao restaurar um objeto no Supabase Storage.")
             raise StorageOperationError("Não foi possível restaurar o arquivo no armazenamento.") from exc
 
+    # recebe o upload em blocos, aplica o limite de bytes e valida a imagem antes de enviá-la ao bucket.
     def save_original(self, stream: BinaryIO, max_bytes: int, user_id: int) -> StoredImage:
         temporary_path = None
         total_bytes = 0
@@ -144,6 +150,7 @@ class SupabaseStorage:
             if temporary_path is not None:
                 temporary_path.unlink(missing_ok=True)
 
+    # armazena o resultado do processamento em uma área separada e devolve o caminho e o tamanho usados no registro relacional.
     def upload_converted(
         self,
         source_path: Path,
@@ -156,6 +163,7 @@ class SupabaseStorage:
         self._upload_file(file_path, relative_path, mime_type)
         return relative_path, file_path.stat().st_size
 
+    # todo download passa primeiro pela validação do caminho e da propriedade do usuário.
     def download_bytes(self, relative_path: str, user_id: int) -> bytes:
         path = self._validate_path(relative_path, user_id)
         try:
@@ -169,6 +177,7 @@ class SupabaseStorage:
             logger.exception("Falha no download de um objeto do Supabase Storage.")
             raise StorageOperationError("Não foi possível recuperar o arquivo do armazenamento.") from exc
 
+    # prepara uma cópia local temporária para o Pillow sem expor detalhes do cliente Supabase ao serviço de processamento.
     def download_to_file(self, relative_path: str, user_id: int, destination: Path) -> Path:
         data = self.download_bytes(relative_path, user_id)
         target = Path(destination)
@@ -180,6 +189,7 @@ class SupabaseStorage:
             logger.exception("Falha ao gravar temporariamente um objeto baixado.")
             raise StorageOperationError("Não foi possível preparar o arquivo para processamento.") from exc
 
+    # valida cada caminho e remove em lotes aceitos pelo Storage; a deduplicação evita repetir operações sobre o mesmo objeto.
     def delete_many(self, relative_paths: list[str], user_id: int) -> None:
         paths = list(dict.fromkeys(self._validate_path(path, user_id) for path in relative_paths))
         if not paths:
@@ -194,6 +204,7 @@ class SupabaseStorage:
     def delete(self, relative_path: str, user_id: int) -> None:
         self.delete_many([relative_path], user_id)
 
+    # cria cópias temporárias dos objetos antes de exclusões que também alteram registros no PostgreSQL.
     def backup_objects(self, relative_paths: list[str], user_id: int, directory: Path) -> dict[str, Path]:
         backup_directory = Path(directory)
         backup_directory.mkdir(parents=True, exist_ok=True)
@@ -205,6 +216,7 @@ class SupabaseStorage:
             backups[relative_path] = backup_path
         return backups
 
+    # reenvia os backups aos caminhos originais quando uma operação entre Storage e banco precisa ser revertida.
     def restore_objects(self, backups: dict[str, Path], user_id: int) -> None:
         for relative_path, backup_path in backups.items():
             self._validate_path(relative_path, user_id)
@@ -217,6 +229,7 @@ class SupabaseStorage:
             self._upload_bytes(content, relative_path, FORMAT_MIME_TYPES[image_format])
 
 
+# reutiliza o cliente remoto para evitar recriá-lo a cada requisição; a chave de cache considera as configurações de conexão.
 @lru_cache(maxsize=4)
 def _cached_storage(url: str, service_role_key: str, bucket_name: str) -> SupabaseStorage:
     try:
@@ -229,6 +242,7 @@ def _cached_storage(url: str, service_role_key: str, bucket_name: str) -> Supaba
         raise StorageOperationError("Não foi possível inicializar o armazenamento remoto.") from exc
 
 
+# valida a configuração do servidor e converte falhas de inicialização em uma resposta de indisponibilidade da API.
 def get_storage() -> SupabaseStorage:
     from fastapi import HTTPException
 

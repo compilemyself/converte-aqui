@@ -30,6 +30,7 @@ class ImageTooLargeError(InvalidImageError):
     pass
 
 
+# reúne os metadados calculados durante o processamento, incluindo os indicadores de PSNR quando aplicáveis.
 @dataclass(frozen=True, slots=True)
 class ProcessingResult:
     output_path: Path
@@ -44,6 +45,7 @@ class ProcessingResult:
     psnr_target_met: bool | None = None
 
 
+# validamos o conteúdo real do arquivo antes de processá-lo; extensão e MIME enviados pelo cliente não garantem que seja uma imagem válida.
 def open_image(path: Path) -> Image.Image:
     try:
         with warnings.catch_warnings():
@@ -72,6 +74,7 @@ def open_image(path: Path) -> Image.Image:
         raise InvalidImageError("O arquivo não é uma imagem válida ou está corrompido.") from exc
 
 
+# calcula uma caixa compatível com o modo de ajuste sem ampliar a imagem quando o usuário não autoriza upscale.
 def _no_upscale_box(source_size: tuple[int, int], box: tuple[int, int], mode: str) -> tuple[int, int]:
     source_width, source_height = source_size
     box_width, box_height = box
@@ -83,6 +86,7 @@ def _no_upscale_box(source_size: tuple[int, int], box: tuple[int, int], mode: st
     return max(1, round(box_width / scale)), max(1, round(box_height / scale))
 
 
+# transforma a proporção escolhida em dimensões concretas e impede que a saída ultrapasse o limite definido.
 def _ratio_box(source_size: tuple[int, int], params: object) -> tuple[int, int]:
     ratio_width, ratio_height = (int(value) for value in params.aspect_ratio.split(":"))
     source_width, source_height = source_size
@@ -97,6 +101,7 @@ def _ratio_box(source_size: tuple[int, int], params: object) -> tuple[int, int]:
     return max(1, target_width), max(1, target_height)
 
 
+# centraliza as estratégias de redimensionamento: cover preenche a caixa com corte, enquanto contain preserva todo o conteúdo.
 def _resize(image: Image.Image, params: object) -> Image.Image:
     source_width, source_height = image.size
     resample = Image.Resampling.LANCZOS
@@ -129,6 +134,7 @@ def _resize(image: Image.Image, params: object) -> Image.Image:
     return image.copy()
 
 
+# ajustamos o modo de cor ao formato de saída; no JPEG, a transparência precisa ser composta sobre um fundo, pois o formato não possui canal alfa.
 def _prepare_mode(image: Image.Image, output_format: str) -> Image.Image:
     has_alpha = image.mode in ("RGBA", "LA", "PA", "RGBa", "La") or (
         image.mode == "P" and "transparency" in image.info
@@ -147,6 +153,7 @@ def _prepare_mode(image: Image.Image, output_format: str) -> Image.Image:
     return image.convert("RGB")
 
 
+# reúne as opções específicas de cada formato e preserva o perfil ICC quando ele existe.
 def _save(image: Image.Image, temporary_path: Path, params: object, quality: int | None = None) -> int | None:
     effective_quality = params.quality if quality is None else quality
     profile = image.info.get("icc_profile")
@@ -171,6 +178,7 @@ def _save(image: Image.Image, temporary_path: Path, params: object, quality: int
     return None
 
 
+# compara a imagem reconstruída com a referência pelo erro quadrático médio; o processamento em blocos reduz o pico de memória.
 def _calculate_psnr(reference: Image.Image, reconstructed: Image.Image) -> float:
     if reference.size != reconstructed.size:
         raise ValueError("As imagens precisam ter as mesmas dimensões para calcular o PSNR.")
@@ -191,6 +199,7 @@ def _calculate_psnr(reference: Image.Image, reconstructed: Image.Image) -> float
     return 10 * math.log10((255 ** 2) / mse)
 
 
+# procura por busca binária a menor qualidade que atinge a meta de PSNR, mantendo o melhor arquivo candidato e descartando o temporário ao final.
 def _find_quality_for_psnr(
     image: Image.Image,
     temporary_path: Path,
@@ -232,6 +241,8 @@ def _find_quality_for_psnr(
         candidate_path.unlink(missing_ok=True)
 
 
+# coordena leitura, orientação EXIF, redimensionamento e codificação
+# o destino só é substituído após a conclusão do arquivo temporário.
 def process_image(source: Path, destination: Path, params: object) -> ProcessingResult:
     source_path = Path(source)
     destination_path = Path(destination)

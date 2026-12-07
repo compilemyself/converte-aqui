@@ -55,6 +55,7 @@ def _conversion_read(conversion: Conversion) -> ConversionRead:
     )
 
 
+# vincula a conversão à imagem e ao usuário autenticado na mesma consulta, evitando acesso a registros de outras contas.
 def _owned_conversion(db: Session, conversion_id: int, user_id: int) -> Conversion:
     conversion = db.scalar(
         select(Conversion)
@@ -82,6 +83,7 @@ def _attachment_response(content: bytes, mime_type: str, filename: str) -> Respo
     )
 
 
+# tenta restaurar os arquivos remotos quando a exclusão não consegue ser concluída também no banco de dados.
 def _restore_after_failed_delete(storage: SupabaseStorage, backups: dict[str, Path], user_id: int) -> None:
     try:
         storage.restore_objects(backups, user_id)
@@ -92,6 +94,7 @@ def _restore_after_failed_delete(storage: SupabaseStorage, backups: dict[str, Pa
         )
 
 
+# mantém o arquivo convertido no Storage e seus metadados no PostgreSQL; se o registro falhar, removemos o objeto remoto para evitar órfãos.
 @router.post(
     "/images/{image_id}/conversions",
     response_model=ConversionRead,
@@ -182,6 +185,7 @@ def create_conversion(
     return _conversion_read(conversion)
 
 
+# o histórico é consultado pelas imagens pertencentes ao usuário autenticado, e não apenas pelo identificador da conversão.
 @router.get("/conversions", response_model=list[ConversionRead])
 def list_conversions(
     db: Session = Depends(get_db),
@@ -205,6 +209,7 @@ def get_conversion(
     return _conversion_read(_owned_conversion(db, conversion_id, current_user.id))
 
 
+# fazemos uma cópia temporária do objeto antes da exclusão para poder restaurá-lo caso a transação no PostgreSQL falhe.
 @router.delete("/conversions/{conversion_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_conversion(
     conversion_id: int,
@@ -241,6 +246,7 @@ def delete_conversion(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+# a verificação de propriedade acontece antes de buscar o arquivo privado no Storage.
 @router.get("/conversions/{conversion_id}/download")
 def download_conversion(
     conversion_id: int,

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.session import Base
 
 
+# representa cada resultado derivado de uma imagem; os parâmetros e métricas ficam no banco, enquanto o arquivo permanece no Supabase Storage.
 class Conversion(Base):
     __tablename__ = "conversions"
 

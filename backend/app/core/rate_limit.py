@@ -6,6 +6,8 @@ from time import monotonic
 from fastapi import HTTPException
 
 
+# implementa uma janela deslizante em memória para limitar ações por escopo e usuário
+# o controle é local a cada processo, não compartilhado entre workers.
 class SlidingWindowRateLimiter:
     def __init__(self, max_keys: int = 4096):
         self._events: OrderedDict[tuple[str, str], deque[float]] = OrderedDict()

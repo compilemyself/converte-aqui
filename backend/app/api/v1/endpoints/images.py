@@ -66,6 +66,7 @@ def _conversion_read(conversion: Conversion) -> ConversionRead:
     )
 
 
+# centraliza a consulta por imagem e usuário; conhecer um ID não é suficiente para acessar um arquivo de outra conta.
 def _owned_image(db: Session, image_id: int, user_id: int, with_conversions: bool = False) -> Image:
     statement = select(Image).where(Image.id == image_id, Image.user_id == user_id)
     if with_conversions:
@@ -76,6 +77,7 @@ def _owned_image(db: Session, image_id: int, user_id: int, with_conversions: boo
     return image
 
 
+# tenta recuperar os objetos remotos caso a exclusão não seja confirmada também no banco de dados.
 def _restore_after_failed_delete(storage: SupabaseStorage, backups: dict[str, Path], user_id: int) -> None:
     try:
         storage.restore_objects(backups, user_id)
@@ -86,6 +88,7 @@ def _restore_after_failed_delete(storage: SupabaseStorage, backups: dict[str, Pa
         )
 
 
+# primeiro validamos e armazenamos o arquivo; depois registramos seus metadados. se o commit falhar, removemos o objeto remoto para evitar um upload sem referência.
 @router.post("", response_model=ImageRead, status_code=status.HTTP_201_CREATED)
 def upload_image(
     file: UploadFile = File(...),
@@ -140,6 +143,7 @@ def upload_image(
     return _image_read(image)
 
 
+# o histórico retorna somente os arquivos associados ao usuário autenticado.
 @router.get("", response_model=list[ImageRead])
 def list_images(
     db: Session = Depends(get_db),
@@ -183,6 +187,7 @@ def rename_image(
     return _image_read(image)
 
 
+# a imagem e suas conversões formam uma única operação lógica; guardamos cópias temporárias para reduzir o risco de divergência entre Storage e PostgreSQL.
 @router.delete("/{image_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_image(
     image_id: int,
@@ -219,6 +224,7 @@ def delete_image(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+# recuperamos o arquivo original somente depois de confirmar que ele pertence ao usuário autenticado.
 @router.get("/{image_id}/download")
 def download_image(
     image_id: int,

@@ -20,6 +20,7 @@ app = FastAPI(
 )
 
 
+# aplica cabeçalhos defensivos ("security headers") em todas as respostas, sem espalhar a mesma configuração pelos endpoints.
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
     response = await call_next(request)

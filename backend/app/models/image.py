@@ -6,6 +6,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.session import Base
 
 
+# representa os metadados do arquivo original no PostgreSQL; o conteúdo binário fica no Supabase Storage e é referenciado por storage_path
 class Image(Base):
     __tablename__ = "images"
 
